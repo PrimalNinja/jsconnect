@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>jsconnect example</title>
+<style>
+body { font-family: monospace; margin: 24px; max-width: 760px; }
+.gs-row { margin: 12px 0; }
+.gs-text { width: 60%; font-family: monospace; font-size: 14px; padding: 6px; }
+.gs-button { font-family: monospace; font-size: 14px; padding: 6px 12px; }
+.gs-output { border: 1px solid #888; padding: 10px; min-height: 120px; white-space: pre-wrap; word-break: break-all; }
+</style>
+</head>
+<body>
+<h3>jsconnect example</h3>
+<div class="gs-row ge-status">Not connected yet.</div>
+<div class="gs-row ge-settings"></div>
+<div class="gs-row">
+	<input class="gs-text ge-text" type="text" value="hello from the page" />
+	<button class="gs-button ge-send">Send sealed</button>
+	<button class="gs-button ge-time">Ask the time</button>
+</div>
+<div class="gs-row">What crossed the wire, then what it said:</div>
+<div class="gs-output ge-output"></div>
+
+<!-- the page's settings (how many exchanges, which group), written by the server from system/jsconnect.json -->
+<script src="index.php?config=1"></script>
+<!-- the three scripts, in this order -->
+<script src="../js/trits.js"></script>
+<script src="../js/zoscii.js"></script>
+<script src="../js/jsconnect.js"></script>
+<script>
+// ES5. Everything a page of your own needs is in exampleSend: start (the handshake happens once per page load),
+// seal the ordinary request, post it, open the reply.
+
+function exampleElement(strClass_a)
+{
+	return document.querySelector('.' + strClass_a);
+}
+
+function exampleShow(strText_a)
+{
+	exampleElement('ge-output').textContent = strText_a + '\n\n' + exampleElement('ge-output').textContent;
+}
+
+function exampleStatus(strText_a)
+{
+	exampleElement('ge-status').textContent = (strText_a.length > 0) ? strText_a : 'Connected: every request and reply is sealed.';
+}
+
+// the content of an ordinary response, or its error
+function exampleContent(strResponse_a)
+{
+	var strResult = '';
+	var objResponse = null;
+	var intI = 0;
+
+	try { objResponse = JSON.parse(strResponse_a); } catch (objError) { objResponse = null; }
+	if (objResponse === null)
+	{
+		strResult = 'The reply is not JSON.';
+	}
+	else if (objResponse.result === 0)
+	{
+		strResult = String(objResponse.results[0]);
+	}
+	else
+	{
+		for (intI = 0; intI < (objResponse.metadata || []).length; intI++)
+		{
+			if (objResponse.metadata[intI].name === 'error') { strResult = 'Error: ' + objResponse.metadata[intI].value; }
+		}
+	}
+
+	return strResult;
+}
+
+// one command to the server, sealed: cb_a(strResponseText) with the ordinary response text, or null when the reply
+// could not be opened (the session has been dropped; the next call exchanges again)
+function exampleSend(strCommand_a, arrParameters_a, cb_a)
+{
+	jsconnectStart(exampleStatus, function(blnOk_a, strError_a)
+	{
+		var objSealed = null;
+
+		if (!blnOk_a)
+		{
+			exampleStatus('No connection: ' + strError_a);
+			cb_a(null);
+		}
+		else
+		{
+			objSealed = jsconnectSeal({ metadata: [], command: strCommand_a, parameters: arrParameters_a });
+			exampleShow('SENT: ' + JSON.stringify(objSealed).substring(0, 160) + '...');
+			jsconnectPost(objSealed, function(blnOk_b, strText_a)
+			{
+				exampleShow('RECEIVED: ' + String(strText_a).substring(0, 160) + '...');
+				cb_a(blnOk_b ? jsconnectUnseal(strText_a) : null);
+			});
+		}
+	});
+}
+
+function Send_onClick()
+{
+	exampleSend('echo', [{ name: 'text', value: exampleElement('ge-text').value }], function(strResponse_a)
+	{
+		exampleShow('OPENED: ' + ((strResponse_a === null) ? 'the reply could not be opened; press the button again' : exampleContent(strResponse_a)));
+	});
+}
+
+function Time_onClick()
+{
+	exampleSend('time', [], function(strResponse_a)
+	{
+		exampleShow('OPENED: ' + ((strResponse_a === null) ? 'the reply could not be opened; press the button again' : exampleContent(strResponse_a)));
+	});
+}
+
+exampleElement('ge-send').addEventListener('click', Send_onClick);
+exampleElement('ge-time').addEventListener('click', Time_onClick);
+
+exampleElement('ge-settings').textContent = 'Settings: ' + jsconnectExchanges() + ' exchanges, each in a ' + (jsconnectGroupBytes() * 8) + '-bit group; a micro ROM of ' + (jsconnectExchanges() * jsconnectGroupBytes()) + ' bytes.';
+
+// the handshake as the page opens, so the first press does not wait for it
+jsconnectStart(exampleStatus, function(blnOk_a, strError_a)
+{
+	if (!blnOk_a) { exampleStatus('No connection: ' + strError_a); }
+});
+</script>
+</body>
+</html>
