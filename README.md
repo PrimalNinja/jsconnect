@@ -9,6 +9,40 @@ whatever sits in between: a proxy, a CDN, a hosting company's TLS termination.
 It is three browser scripts and three PHP includes. No library, no extension you must have, no build step. This is the
 part of CyborgShell that does the job, on its own, under the MIT licence.
 
+## What is supported
+
+**Supported**
+
+| | |
+|---|---|
+| Size of the group | exactly these six: 256, 512, 1024, 2048, 3072 or 4096 bits (`groupbytes` 32, 64, 128, 256, 384, 512) |
+| Number of exchanges | any whole number from 1 to 256 |
+| Server | PHP 5.4 or later; with gmp, with bcmath, or with neither |
+| Page | a browser with ES5; no other library |
+| Carrier | http or https; one POST of JSON to one address |
+| What is sealed | every POST after the exchange: the request and its reply |
+| Sessions | one per page load, any number of pages at once |
+
+**Not supported**
+
+- **Any other size of group.** A `groupbytes` that is not one of the six is ignored and 256 is used. A prime of your
+  own means adding it to both lists in the code.
+- **More than 256 exchanges.** A larger number is cut to 256.
+- **A different group for each exchange.** All of a page load's exchanges are in the one group.
+- **Exchanges sent separately.** They all go in one request to one address. Sending each by its own route (another
+  server, a queue) is not built.
+- **Settings that differ between the page and the server.** The exchange fails and the page says so.
+- **Proving who the server is.** See "What it does not do".
+- **Sealing a GET.** A picture or a download fetched by address goes plain.
+- **Keeping a session over a reload, or sharing one between tabs.** Every load of a page exchanges again.
+- **A server that is not PHP, or a caller that is not a browser page.** There is no other port in this project.
+
+**What has been run**
+
+In a browser against PHP with gmp, page open to a sealed request answered: 64 exchanges of 32 bytes, 8 of 128, 4 of
+256, 2 of 512. The 64-byte and 384-byte groups and other numbers of exchanges go through the same code but have not
+been run. Nor has any size but 256 been run on a server without gmp.
+
 ## What it does
 
 1. **The exchange.** The page runs a number of Diffie-Hellman exchanges with the server. How many, and in a group of
@@ -52,8 +86,7 @@ threats out plainly.
 | `docs/JSCONNECT.md` | | the specification, as written inside CyborgShell |
 | `example/` | | a working host and page, about 250 lines in all |
 
-The six code files are the ones CyborgShell and Cyborg Forums run, unchanged. Those two ship set to 4 exchanges of
-256 bytes (the 2048-bit group); this project ships set to 64 of 32 (see Settings).
+The six code files are the ones CyborgShell and Cyborg Forums run, unchanged.
 
 ## Try it
 
