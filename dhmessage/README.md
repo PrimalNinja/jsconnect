@@ -33,7 +33,7 @@ that crossed the wire. `index.php?inbox=1` lists everything the server has recei
 
 ```json
 {
-	"groupbytes": 32,
+	"groupbytes": 128,
 	"letters": 1
 }
 ```
@@ -50,6 +50,8 @@ Measured here in a browser (server with gmp):
 | 32 | 1 | Hello, world! 123 | 17 | 6,078 | 0.5 s |
 | 32 | 2 | hello | 3 | 249,449 | 11.1 s |
 | 32 | 2 | Hi there. | 5 | 369,161 | 16.0 s |
+| 128 | 1 | hello | 5 | 1,127 | 2.0 s |
+| 128 | 1 | Hello, world! 123 | 17 | 4,417 | 6.8 s |
 | 256 | 1 | hello | 5 | 1,668 | 8.4 s |
 
 Tries are luck: about 256 for each byte an exchange carries, on average.
@@ -69,8 +71,8 @@ Tries are luck: about 256 for each byte an exchange carries, on average.
 ## What it is not
 
 - **Not private at the small sizes.** Whoever can undo one exchange reads the bytes in it. A 256-bit exchange is
-  undone on an ordinary computer; that is the size it ships at, because it is quick to watch. `groupbytes` 256 is the
-  2048-bit group.
+  undone on an ordinary computer and a 512-bit one by a university team. It ships at `groupbytes` 128, the 1024-bit
+  group; `groupbytes` 256 is the 2048-bit group.
 - **Not proof of who sent it, or of who received it.** Anyone can answer an offer, and someone in the middle can make
   an offer of their own.
 - **Not a product.** No accounts, no limits on how much is offered or stored, and the reply carries the message back
