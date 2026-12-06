@@ -1,0 +1,96 @@
+<?php
+// index.php - the proof of concept's one address: the page (GET), the receiver's inbox (GET ?inbox=1) and the two
+// commands the page sends (POST): "offer" and "deliver". Run it from this folder:
+//     php -S 127.0.0.1:8000
+// and open http://127.0.0.1:8000/index.php
+// PHP 5.4+. (c) 2026 Cyborg Unicorn Pty Ltd.
+
+require_once(__DIR__ . '/inc-dhmessage.php');
+
+function pocInbox()
+{
+	$arrMessages = dhmessageMessages();
+	$arrItem = array();
+	$strRows = '';
+
+	foreach ($arrMessages as $arrItem)
+	{
+		$strRows .= '<tr><td>' . htmlspecialchars($arrItem['datetime']) . ' UTC</td><td>' . htmlspecialchars($arrItem['message']) . '</td><td>' . (int)$arrItem['exchanges'] . ' x ' . (int)$arrItem['groupbits'] . ' bits, ' . (int)$arrItem['letters'] . ' per exchange</td></tr>';
+	}
+	if ($strRows == '')
+	{
+		$strRows = '<tr><td colspan="3">Nothing received yet.</td></tr>';
+	}
+
+	return '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>Received</title><style>body { font-family: monospace; margin: 24px; } td, th { border: 1px solid #888; padding: 6px 10px; text-align: left; } table { border-collapse: collapse; }</style></head><body><h3>Messages the server has received</h3><table><tr><th>When</th><th>Message</th><th>Carried by</th></tr>' . $strRows . '</table><p><a href="index.php">Back to the sender</a></p></body></html>';
+}
+
+// the request's parameters ([{ name, value }...]) as name => value
+function pocParameters($arrRequest_a)
+{
+	$arrResult = array();
+	$arrList = (is_array($arrRequest_a) && isset($arrRequest_a['parameters']) && is_array($arrRequest_a['parameters'])) ? $arrRequest_a['parameters'] : array();
+	$arrItem = array();
+
+	foreach ($arrList as $arrItem)
+	{
+		if (is_array($arrItem) && isset($arrItem['name']))
+		{
+			$arrResult[$arrItem['name']] = isset($arrItem['value']) ? $arrItem['value'] : '';
+		}
+	}
+
+	return $arrResult;
+}
+
+function pocResponse($strError_a, $arrContent_a)
+{
+	return json_encode(array('result' => ($strError_a == '') ? 0 : 1, 'error' => $strError_a, 'content' => $arrContent_a));
+}
+
+function pocMain()
+{
+	$arrRequest = null;
+	$arrParameters = array();
+	$arrAnswer = array();
+	$strCommand = '';
+
+	if (($_SERVER['REQUEST_METHOD'] !== 'POST') && isset($_GET['inbox']))
+	{
+		header('Content-Type: text/html; charset=utf-8');
+		echo pocInbox();
+	}
+	else if ($_SERVER['REQUEST_METHOD'] !== 'POST')
+	{
+		header('Content-Type: text/html; charset=utf-8');
+		readfile(__DIR__ . '/page.html');
+	}
+	else
+	{
+		header('Content-Type: application/json; charset=utf-8');
+		$arrRequest = json_decode(file_get_contents('php://input'), true);
+		$strCommand = (is_array($arrRequest) && isset($arrRequest['command'])) ? (string)$arrRequest['command'] : '';
+		$arrParameters = pocParameters($arrRequest);
+
+		if ($strCommand == 'offer')
+		{
+			// the receiver's side of every exchange: one public value for each piece the sender says the message has
+			$arrAnswer = dhmessageOffer(isset($arrParameters['count']) ? (int)$arrParameters['count'] : 0);
+			echo pocResponse($arrAnswer['error'], $arrAnswer);
+		}
+		else if ($strCommand == 'deliver')
+		{
+			// the sender's public values: the message is read out of the shared secrets, kept, and (this being a
+			// demonstration) sent back so the page can show what arrived
+			$arrAnswer = dhmessageDeliver(isset($arrParameters['session']) ? (string)$arrParameters['session'] : '', isset($arrParameters['publics']) ? $arrParameters['publics'] : null);
+			echo pocResponse($arrAnswer['error'], $arrAnswer);
+		}
+		else
+		{
+			echo pocResponse('Unknown command.', array());
+		}
+	}
+}
+
+pocMain();
+?>

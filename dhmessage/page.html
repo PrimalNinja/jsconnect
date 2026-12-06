@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>A message carried by Diffie-Hellman exchanges</title>
+<style>
+body { font-family: monospace; margin: 24px; max-width: 860px; }
+.gs-row { margin: 12px 0; }
+.gs-text { width: 70%; font-family: monospace; font-size: 14px; padding: 6px; }
+.gs-button { font-family: monospace; font-size: 14px; padding: 6px 12px; }
+.gs-box { border: 1px solid #888; padding: 10px; min-height: 40px; white-space: pre-wrap; word-break: break-all; }
+.gs-arrived { font-size: 18px; font-weight: bold; }
+</style>
+</head>
+<body>
+<h3>A message carried by Diffie-Hellman exchanges</h3>
+<div class="gs-row">Type a message. Only public values cross the wire; the server reads the message out of the shared secrets.</div>
+<div class="gs-row">
+	<input class="gs-text ge-text" type="text" value="hello" />
+	<button class="gs-button ge-send">Send</button>
+</div>
+<div class="gs-row ge-status">Ready.</div>
+<div class="gs-row">What the server read:</div>
+<div class="gs-box gs-arrived ge-arrived"></div>
+<div class="gs-row">What crossed the wire (the server's public values, then ours):</div>
+<div class="gs-box ge-wire"></div>
+<div class="gs-row"><a href="index.php?inbox=1">Everything the server has received</a></div>
+
+<script src="js/trits.js"></script>
+<script src="js/zoscii.js"></script>
+<script src="js/dhmessage.js"></script>
+<script>
+var g_intPocLetters = 1;		// the server's setting, learnt from its first offer
+
+function pocElement(strClass_a)
+{
+	return document.querySelector('.' + strClass_a);
+}
+
+function pocStatus(strText_a)
+{
+	pocElement('ge-status').textContent = strText_a;
+}
+
+function pocWire(objResult_a)
+{
+	var arrLines = [];
+	var intI = 0;
+
+	for (intI = 0; intI < objResult_a.offered.length; intI++)
+	{
+		arrLines.push('server ' + (intI + 1) + ': ' + objResult_a.offered[intI]);
+	}
+	for (intI = 0; intI < objResult_a.sent.length; intI++)
+	{
+		arrLines.push('page   ' + (intI + 1) + ': ' + objResult_a.sent[intI]);
+	}
+
+	return arrLines.join('\n');
+}
+
+function Send_onClick()
+{
+	var strText = pocElement('ge-text').value;
+
+	pocElement('ge-send').disabled = true;
+	pocElement('ge-arrived').textContent = '';
+	pocElement('ge-wire').textContent = '';
+	dhmessageSend(strText, g_intPocLetters, pocStatus, function(objResult_a)
+	{
+		pocElement('ge-send').disabled = false;
+		g_intPocLetters = objResult_a.letters;
+		if (objResult_a.error.length > 0)
+		{
+			pocStatus('Not sent: ' + objResult_a.error);
+		}
+		else
+		{
+			pocElement('ge-arrived').textContent = objResult_a.message;
+			pocElement('ge-wire').textContent = pocWire(objResult_a);
+			pocStatus('Sent in ' + (objResult_a.ms / 1000).toFixed(1) + ' s: ' + objResult_a.sent.length + ' exchanges in a ' + (objResult_a.groupbytes * 8) + '-bit group, ' + objResult_a.letters + ' byte(s) of message in each, ' + objResult_a.tries + ' tries in all.');
+		}
+	});
+}
+
+pocElement('ge-send').addEventListener('click', Send_onClick);
+</script>
+</body>
+</html>
