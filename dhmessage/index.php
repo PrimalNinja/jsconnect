@@ -1,6 +1,7 @@
 <?php
-// index.php - the proof of concept's one address: the page (GET), the receiver's inbox (GET ?inbox=1) and the two
-// commands the page sends (POST): "offer" and "deliver" (with "masks" too in secret mode). Run it from this folder:
+// index.php - the proof of concept's one address: the page (GET), the receiver's inbox (GET ?inbox=1) and the three
+// commands the page sends (POST): "settings", "offer", "deliver" (with "masks" too in secret mode) and "wiretap". Run it from
+// this folder:
 //     php -S 127.0.0.1:8000
 // and open http://127.0.0.1:8000/index.php
 // PHP 5.4+. (c) 2026 Cyborg Unicorn Pty Ltd.
@@ -81,11 +82,22 @@ function pocMain()
 		$strCommand = (is_array($arrRequest) && isset($arrRequest['command'])) ? (string)$arrRequest['command'] : '';
 		$arrParameters = pocParameters($arrRequest);
 
-		if ($strCommand == 'offer')
+		if ($strCommand == 'settings')
 		{
-			// the receiver's side of every exchange: one public value for each piece the sender says the message has
-			$arrAnswer = dhmessageOffer(isset($arrParameters['count']) ? (int)$arrParameters['count'] : 0);
+			// the defaults the page starts from, and the group sizes there are
+			echo pocResponse('', dhmessageSettings());
+		}
+		else if ($strCommand == 'offer')
+		{
+			// the receiver's side of every exchange: one public value for each piece the sender says the message has, in
+			// the mode, group and letters the page chose (where allowed)
+			$arrAnswer = dhmessageOffer(isset($arrParameters['count']) ? (int)$arrParameters['count'] : 0, $arrParameters);
 			echo pocResponse($arrAnswer['error'], $arrAnswer);
+		}
+		else if ($strCommand == 'wiretap')
+		{
+			// what an eavesdropper on the wire kept for a session: public values and masks only
+			echo pocResponse('', dhmessageWiretap(isset($arrParameters['session']) ? (string)$arrParameters['session'] : ''));
 		}
 		else if ($strCommand == 'deliver')
 		{

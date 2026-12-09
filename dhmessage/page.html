@@ -11,12 +11,29 @@ body { font-family: monospace; margin: 24px; max-width: 860px; }
 .gs-button { font-family: monospace; font-size: 14px; padding: 6px 12px; }
 .gs-box { border: 1px solid #888; padding: 10px; min-height: 40px; white-space: pre-wrap; word-break: break-all; }
 .gs-arrived { font-size: 18px; font-weight: bold; }
-.gs-label { font-family: monospace; font-size: 14px; }
+.gs-label { font-family: monospace; font-size: 14px; margin-right: 18px; }
+.gs-select { font-family: monospace; font-size: 14px; padding: 4px; }
+.gs-settings { border: 1px solid #888; padding: 8px 10px; }
+.gs-setting { margin: 6px 0; }
+.gs-note { color: #666; }
+.gs-blurb { border-left: 3px solid #888; padding: 8px 12px; background: #f4f4f4; }
+.gs-blurb b { display: block; margin-bottom: 4px; }
+.gs-eve { border: 2px solid #a00; padding: 0 14px 10px; margin-top: 24px; }
+.gs-eve h3 { color: #a00; }
+.gs-wrong { color: #a00; }
+.gs-right { color: #080; }
 </style>
 </head>
 <body>
 <h3>A message or secret carried by Diffie-Hellman exchanges</h3>
-<div class="gs-row">Type a message or a secret, as text or as hex. In <b>letters</b> mode only public values cross the wire and you choose the leading bytes of each shared secret; in <b>secret</b> mode you choose the whole secret, and it crosses masked under the exchanges' shared values. The server's setting decides the mode.</div>
+<div class="gs-row">Type a message or a secret, as text or as hex. In <b>letters</b> mode only public values cross the wire and you choose the leading bytes of each shared secret; in <b>secret</b> mode you choose the whole secret, and it crosses masked under the exchanges' shared values.</div>
+<div class="gs-row gs-settings">
+	<div class="gs-setting"><label class="gs-label">Mode <select class="gs-select ge-mode"><option value="secret">secret - you choose the whole secret</option><option value="letters">letters - public values only, leading bytes</option></select></label></div>
+	<div class="gs-setting"><label class="gs-label">Group <select class="gs-select ge-groupbytes"></select></label></div>
+	<div class="gs-setting"><label class="gs-label">Letters per exchange <select class="gs-select ge-letters"><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></label></div>
+	<div class="gs-note">The defaults are dhmessage.json's; each Send asks the server for the settings shown here.</div>
+</div>
+<div class="gs-row gs-blurb ge-blurb"></div>
 <div class="gs-row">
 	<input class="gs-text ge-text" type="text" value="hello" />
 	<button class="gs-button ge-send">Send</button>
@@ -25,7 +42,11 @@ body { font-family: monospace; margin: 24px; max-width: 860px; }
 	<label class="gs-label"><input class="ge-hex" type="checkbox" /> the text is hex</label>
 	<button class="gs-button ge-random">Random 32-byte secret</button>
 </div>
-<div class="gs-row ge-status">Ready.</div>
+<div class="gs-row">
+	<label class="gs-label">Pre-agreed secret with the eavesdropper <input class="gs-text ge-seed" type="text" placeholder="leave blank - then no eavesdropper can read it" /></label>
+	<div class="gs-note">When set, the page draws its private values from the digits of &#960; (pi), starting at a place this secret picks - the deliberate leak. Blank means ordinary random keys, which only the receiver can open.</div>
+</div>
+<div class="gs-row ge-status">Asking the server for its settings...</div>
 <div class="gs-row">What the server read:</div>
 <div class="gs-box gs-arrived ge-arrived"></div>
 <div class="gs-row">The bytes sent and the bytes the server read, as hex:</div>
@@ -34,12 +55,49 @@ body { font-family: monospace; margin: 24px; max-width: 860px; }
 <div class="gs-box ge-wire"></div>
 <div class="gs-row"><a href="index.php?inbox=1">Everything the server has received</a></div>
 
+<div class="gs-eve">
+<h3>Agency C - the eavesdropper</h3>
+<div class="gs-row">C took no part in the exchange. It has only a copy of what crossed the wire (captured and kept on the server) and the secret it pre-agreed with the sender. The secret tells it where in the digits of &#960; the sender's private values were read from, so it draws the same ones and reconstructs the message. With the wire alone - no secret - it gets nothing.</div>
+<div class="gs-row"><label class="gs-label">Pre-agreed secret (C's copy) <input class="gs-text ge-eveseed" type="text" /></label></div>
+<div class="gs-row"><button class="gs-button ge-eavesdrop" disabled>Decode from the captured wire</button></div>
+<div class="gs-row ge-evestatus">Nothing has been sent yet.</div>
+<div class="gs-row">What the eavesdropper recovered:</div>
+<div class="gs-box gs-arrived ge-everecovered"></div>
+<div class="gs-row ge-evecompare"></div>
+<div class="gs-row gs-blurb">
+<b>What is happening, and why</b>
+Diffie-Hellman is safe only while each side's private value is unpredictable. Here the sender does not pick its private values at random: it reads them from the digits of &#960;, starting at a point the pre-agreed secret decides. &#960; is public, so the digits hide nothing; the secret is only the starting place. Because the starting place is also mixed with a fresh value from this session's wire (the server's own public value), the sender's private values are different every time - nothing repeats, and the receiver sees an ordinary, random-looking exchange it cannot tell from a real one. Anyone holding the secret, and a copy of the wire, draws the same private values and reads the message. Anyone without it cannot.
+<br><br>
+<b>Why it matters</b>
+This is not a flaw in the Diffie-Hellman maths. The channel is lost because one end's randomness was chosen by someone who should not control it. A powerful party who can influence the software, the random-number generator or the hardware on a device can plant exactly this and read "secure" traffic later, with nothing visible on the wire - the real case being the Dual_EC_DRBG generator withdrawn in 2014.
+<br><br>
+<b>How it is fixed</b>
+Randomness that can be checked rather than trusted (audited, open generators; fresh entropy from more than one source), software and hardware that can be inspected and reproduced from source, and protocols that bind the exchange to the parties (signed or authenticated key exchange) so a tampered endpoint cannot sit in the middle unseen. The defence is never to let one unverifiable component choose the keys.
+</div>
+</div>
+
 <script src="js/trits.js"></script>
 <script src="js/zoscii.js"></script>
 <script src="js/dhmessage.js"></script>
 <script>
-var g_objPocSettings = { mode: 'letters', groupbytes: 0, letters: 1 };		// the server's settings, learnt from its first offer
+var g_strPocSession = '';		// the last delivered session, for the eavesdropper to fetch the wire capture of
+var g_strPocSentHex = '';		// the bytes the sender sent, to compare the eavesdropper's recovery against
 
+// what each mode does and allows, shown for the mode now chosen
+function pocBlurb()
+{
+	var strHtml = '';
+
+	if (pocElement('ge-mode').value === 'secret')
+	{
+		strHtml = '<b>Secret mode</b>You choose the whole secret - any bytes, any length. It is sent masked under each exchange\'s shared value, so an extra value (the mask) crosses the wire beside each public value. No searching, so it is fast and exact, up to groupbytes minus one bytes an exchange. The far end must open the masks, so unlike letters mode the receiver takes part in the scheme.';
+	}
+	else
+	{
+		strHtml = '<b>Letters mode</b>Only Diffie-Hellman public values cross the wire, so it looks like an ordinary exchange. For each piece the page keeps trying its own private value until the shared secret starts with the bytes you want (about 256 tries a byte), controlling only the leading 1 to 3 bytes per exchange. Because nothing extra is sent, the exchange can be steered to a value agreed beforehand, and a third party who already holds that value can read the result without ever taking part.';
+	}
+	pocElement('ge-blurb').innerHTML = strHtml;
+}
 // the bytes to send: the text as UTF-8, or as hex when the box is ticked ('' and an error when the hex is not hex)
 function pocBytes()
 {
@@ -63,9 +121,66 @@ function pocBytes()
 	return objResult;
 }
 
+
+// the settings chosen in the page
+function pocChosen()
+{
+	return { mode: pocElement('ge-mode').value, groupbytes: parseInt(pocElement('ge-groupbytes').value, 10), letters: parseInt(pocElement('ge-letters').value, 10) };
+}
+
 function pocElement(strClass_a)
 {
 	return document.querySelector('.' + strClass_a);
+}
+
+// letters per exchange only counts in letters mode: dimmed, not hidden, in secret mode
+function pocLettersDim()
+{
+	pocElement('ge-letters').disabled = (pocElement('ge-mode').value !== 'letters');
+}
+
+// the page's settings shown as objSettings_a { mode, groupbytes, letters }; arrSizes_a (group sizes in bytes) fills the
+// group list when given
+function pocShow(objSettings_a, arrSizes_a)
+{
+	var objGroups = pocElement('ge-groupbytes');
+	var objOption = null;
+	var intI = 0;
+
+	if (arrSizes_a !== null)
+	{
+		objGroups.innerHTML = '';
+		for (intI = 0; intI < arrSizes_a.length; intI++)
+		{
+			objOption = document.createElement('option');
+			objOption.value = String(arrSizes_a[intI]);
+			objOption.textContent = (arrSizes_a[intI] * 8) + '-bit (' + arrSizes_a[intI] + ' bytes)';
+			objGroups.appendChild(objOption);
+		}
+	}
+	pocElement('ge-mode').value = objSettings_a.mode;
+	objGroups.value = String(objSettings_a.groupbytes);
+	pocElement('ge-letters').value = String(objSettings_a.letters);
+	pocLettersDim();
+	pocBlurb();
+}
+
+function pocStart()
+{
+	pocElement('ge-send').disabled = true;
+	dhmessageSettings(function(objSettings_a)
+	{
+		if (objSettings_a.error.length > 0)
+		{
+			pocStatus('The server\'s settings could not be read: ' + objSettings_a.error);
+		}
+		else
+		{
+			pocShow(objSettings_a, objSettings_a.sizes);
+			pocElement('ge-send').disabled = false;
+			pocStatus('Ready.');
+		}
+	});
 }
 
 function pocStatus(strText_a)
@@ -94,6 +209,48 @@ function pocWire(objResult_a)
 	return arrLines.join('\n');
 }
 
+function Eavesdrop_onClick()
+{
+	var strSeed = pocElement('ge-eveseed').value;
+
+	pocElement('ge-eavesdrop').disabled = true;
+	pocElement('ge-everecovered').textContent = '';
+	pocElement('ge-evecompare').textContent = '';
+	pocElement('ge-evestatus').textContent = 'Fetching the stored wire capture...';
+	dhmessageWiretap(g_strPocSession, function(objWire_a)
+	{
+		if (objWire_a.error.length > 0)
+		{
+			pocElement('ge-eavesdrop').disabled = false;
+			pocElement('ge-evestatus').textContent = 'No wire to read: ' + objWire_a.error;
+		}
+		else
+		{
+			pocElement('ge-evestatus').textContent = 'Decoding from the wire...';
+			dhmessageEavesdrop(objWire_a.capture, strSeed, function(strText_a) { pocElement('ge-evestatus').textContent = strText_a; }, function(objResult_a)
+			{
+				pocElement('ge-eavesdrop').disabled = false;
+				if (objResult_a.error.length > 0)
+				{
+					pocElement('ge-evestatus').textContent = 'Could not read it: ' + objResult_a.error;
+				}
+				else
+				{
+					pocElement('ge-everecovered').textContent = (objResult_a.message.length > 0) ? objResult_a.message : '(not text: see the hex)';
+					pocElement('ge-evecompare').innerHTML = 'recovered: ' + objResult_a.hex + '<br>sent&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;: ' + g_strPocSentHex + '<br><b class="' + ((objResult_a.hex === g_strPocSentHex) ? 'gs-right">the eavesdropper read the message in full, from the wire and the pre-agreed secret alone' : 'gs-wrong">not the same - the secret does not match the one the sender used') + '</b>';
+					pocElement('ge-evestatus').textContent = 'Done, ' + objResult_a.mode + ' mode.';
+				}
+			});
+		}
+	});
+}
+
+function Mode_onChange()
+{
+	pocLettersDim();
+	pocBlurb();
+}
+
 function Random_onClick()
 {
 	pocElement('ge-text').value = zbytesToHex(zrngBytes(32));
@@ -114,12 +271,16 @@ function Send_onClick()
 	else
 	{
 		pocElement('ge-send').disabled = true;
-		dhmessageSend(objBytes.bytes, g_objPocSettings, pocStatus, function(objResult_a)
+		dhmessageSend(objBytes.bytes, pocChosen(), pocElement('ge-seed').value, pocStatus, function(objResult_a)
 		{
 			var strCarried = '';
 
 			pocElement('ge-send').disabled = false;
-			g_objPocSettings = { mode: objResult_a.mode, groupbytes: objResult_a.groupbytes, letters: objResult_a.letters };
+			if (objResult_a.groupbytes > 0)
+			{
+				// what the server used: the same as chosen, unless it refused a choice
+				pocShow({ mode: objResult_a.mode, groupbytes: objResult_a.groupbytes, letters: objResult_a.letters }, null);
+			}
 			if (objResult_a.error.length > 0)
 			{
 				pocStatus('Not sent: ' + objResult_a.error);
@@ -131,6 +292,13 @@ function Send_onClick()
 				pocElement('ge-compare').textContent = 'sent: ' + objResult_a.sentHex + '\nread: ' + objResult_a.received + '\n' + ((objResult_a.sentHex === objResult_a.received) ? 'the same' : 'NOT the same');
 				pocElement('ge-wire').textContent = pocWire(objResult_a);
 				pocStatus('Sent in ' + (objResult_a.ms / 1000).toFixed(1) + ' s, ' + objResult_a.mode + ' mode: ' + objResult_a.sent.length + ' exchanges in a ' + (objResult_a.groupbytes * 8) + '-bit group, ' + strCarried + '.');
+				g_strPocSession = objResult_a.session;
+				g_strPocSentHex = objResult_a.sentHex;
+				pocElement('ge-eveseed').value = pocElement('ge-seed').value;
+				pocElement('ge-eavesdrop').disabled = false;
+				pocElement('ge-everecovered').textContent = '';
+				pocElement('ge-evecompare').textContent = '';
+				pocElement('ge-evestatus').textContent = 'A copy of the wire for this message is stored. Decode it as the eavesdropper.';
 			}
 		});
 	}
@@ -138,6 +306,9 @@ function Send_onClick()
 
 pocElement('ge-send').addEventListener('click', Send_onClick);
 pocElement('ge-random').addEventListener('click', Random_onClick);
+pocElement('ge-mode').addEventListener('change', Mode_onChange);
+pocElement('ge-eavesdrop').addEventListener('click', Eavesdrop_onClick);
+pocStart();
 </script>
 </body>
 </html>

@@ -16,7 +16,8 @@
 //
 // Settings: dhmessage.json { "mode": "secret", "groupbytes": 128, "letters": 1 } - the mode ("letters" when not
 // set), the size of the group each exchange is in (a size groups.json has), and in letters mode how many bytes of the
-// message one exchange carries (1 to 3).
+// message one exchange carries (1 to 3). These are the defaults the page starts with; the page may ask for others
+// with each offer (it is a demonstration), and any it asks for that are not allowed fall back to these.
 // PHP 5.4+. Needs inc-trits.php. (c) 2026 Cyborg Unicorn Pty Ltd.
 
 require_once(__DIR__ . '/inc-trits.php');
@@ -29,18 +30,74 @@ define("DHMESSAGE_LENGTH_BYTES", 4);		// secret mode: the secret's length, big-e
 
 $g_arrDhmessageConfig = null;
 
-// the settings (dhmessage.json), with the group's prime from groups.json
+// the settings for one offer: dhmessage.json's, with the page's choices (arrWanted_a: mode, groupbytes, letters, any of
+// them) where they are allowed, and the chosen group's prime
+function dhmessageChoose($arrWanted_a)
+{
+	$arrResult = dhmessageConfig();
+	$intWanted = 0;
+
+	if (is_array($arrWanted_a))
+	{
+		if (isset($arrWanted_a['mode']) && (($arrWanted_a['mode'] === 'letters') || ($arrWanted_a['mode'] === 'secret')))
+		{
+			$arrResult['mode'] = $arrWanted_a['mode'];
+		}
+		if (isset($arrWanted_a['groupbytes']) && is_numeric($arrWanted_a['groupbytes']))
+		{
+			$intWanted = (int)$arrWanted_a['groupbytes'];
+			if (isset($arrResult['groups'][(string)$intWanted]))
+			{
+				$arrResult['groupbytes'] = $intWanted;
+			}
+		}
+		if (isset($arrWanted_a['letters']) && is_numeric($arrWanted_a['letters']))
+		{
+			$arrResult['letters'] = min(max((int)$arrWanted_a['letters'], 1), 3);
+		}
+	}
+	$arrResult['prime'] = isset($arrResult['groups'][(string)$arrResult['groupbytes']]) ? $arrResult['groups'][(string)$arrResult['groupbytes']] : '';
+
+	return $arrResult;
+}
+
+// writes the wire capture for one delivered session (data/wire-<session>.json): the server's public values, the
+// page's public values, and the masks (secret mode) - the bytes that were on the wire, nothing else
+function dhmessageCapture($strSession_a, $arrOffer_a, $arrPublics_a, $arrMasks_a)
+{
+	$arrCapture = array(
+		'mode' => isset($arrOffer_a['mode']) ? $arrOffer_a['mode'] : 'letters',
+		'prime' => isset($arrOffer_a['prime']) ? $arrOffer_a['prime'] : '',
+		'groupbytes' => isset($arrOffer_a['groupbytes']) ? $arrOffer_a['groupbytes'] : 0,
+		'letters' => isset($arrOffer_a['letters']) ? $arrOffer_a['letters'] : 1,
+		'serverpublics' => isset($arrOffer_a['publics']) ? $arrOffer_a['publics'] : array(),
+		'pagepublics' => $arrPublics_a,
+		'masks' => $arrMasks_a
+	);
+
+	@file_put_contents(dhmessageDataDir() . 'wire-' . $strSession_a . '.json', json_encode($arrCapture), LOCK_EX);
+}
+
+// the settings (dhmessage.json), with the group's prime and every group's prime (groups.json)
 function dhmessageConfig()
 {
 	global $g_arrDhmessageConfig;
 	$arrRead = null;
 	$arrGroups = null;
 	$strKey = '';
+	$strPrime = '';
 
 	if ($g_arrDhmessageConfig === null)
 	{
-		$g_arrDhmessageConfig = array('mode' => 'letters', 'groupbytes' => 32, 'letters' => 1, 'prime' => '');
+		$g_arrDhmessageConfig = array('mode' => 'letters', 'groupbytes' => 32, 'letters' => 1, 'prime' => '', 'groups' => array());
 		$arrGroups = json_decode((string)@file_get_contents(__DIR__ . '/groups.json'), true);
+		if (is_array($arrGroups))
+		{
+			foreach ($arrGroups as $strKey => $strPrime)
+			{
+				$g_arrDhmessageConfig['groups'][(string)$strKey] = strtolower($strPrime);
+			}
+		}
 		$arrRead = json_decode((string)@file_get_contents(__DIR__ . '/dhmessage.json'), true);
 		if (is_array($arrRead))
 		{
@@ -76,7 +133,7 @@ function dhmessageDataDir()
 // Answers array('error' => '', 'mode' => mode, 'message' => text, 'secret' => hex of the bytes received)
 function dhmessageDeliver($strSession_a, $arrPublics_a, $arrMasks_a)
 {
-	$arrResult = array('error' => '', 'mode' => '', 'message' => '', 'secret' => '');
+	$arrResult = array('error' => '', 'mode' => '', 'message' => '', 'secret' => '', 'session' => '');
 	$arrOffer = null;
 	$arrOpened = null;
 	$strPath = dhmessageDataDir() . 'offer-' . $strSession_a . '.json';
@@ -92,6 +149,7 @@ function dhmessageDeliver($strSession_a, $arrPublics_a, $arrMasks_a)
 	{
 		$arrOffer = json_decode((string)@file_get_contents($strPath), true);
 		@unlink($strPath);
+		$arrResult['session'] = $strSession_a;
 		if (is_array($arrOffer) && !isset($arrOffer['mode']))
 		{
 			// an offer made before modes existed
@@ -141,6 +199,12 @@ function dhmessageDeliver($strSession_a, $arrPublics_a, $arrMasks_a)
 				dhmessageStore('letters', $arrResult['message'], $arrResult['secret'], count($arrPublics_a), $arrOffer['groupbytes'], $arrOffer['letters']);
 			}
 		}
+		if ($arrResult['error'] == '')
+		{
+			// a copy of exactly what crossed the wire, for the eavesdropper to fetch (dhmessageWiretap). It holds no
+			// private value and no plaintext - only the public values both sides sent, and the masks in secret mode
+			dhmessageCapture($strSession_a, $arrOffer, $arrPublics_a, is_array($arrMasks_a) ? $arrMasks_a : array());
+		}
 	}
 
 	return $arrResult;
@@ -154,11 +218,11 @@ function dhmessageMessages()
 	return is_array($arrResult) ? array_reverse($arrResult) : array();
 }
 
-// an offer: one private value kept and one public value given for each exchange asked for.
-// Answers array('error', 'session', 'publics', 'prime', 'mode', 'groupbytes', 'letters')
-function dhmessageOffer($intCount_a)
+// an offer: one private value kept and one public value given for each exchange asked for, in the settings the page
+// asked for (see dhmessageChoose). Answers array('error', 'session', 'publics', 'prime', 'mode', 'groupbytes', 'letters')
+function dhmessageOffer($intCount_a, $arrWanted_a)
 {
-	$arrConfig = dhmessageConfig();
+	$arrConfig = dhmessageChoose($arrWanted_a);
 	$arrResult = array('error' => '', 'session' => '', 'publics' => array(), 'prime' => $arrConfig['prime'], 'mode' => $arrConfig['mode'], 'groupbytes' => $arrConfig['groupbytes'], 'letters' => $arrConfig['letters']);
 	$arrPrivates = array();
 	$strPrivate = '';
@@ -182,7 +246,7 @@ function dhmessageOffer($intCount_a)
 			$arrResult['publics'][] = tritsModPowHex(DHMESSAGE_GENERATOR, $strPrivate, $arrConfig['prime']);
 		}
 		$arrResult['session'] = bin2hex(dhmessageRandomBytes(16));
-		if (@file_put_contents(dhmessageDataDir() . 'offer-' . $arrResult['session'] . '.json', json_encode(array('privates' => $arrPrivates, 'prime' => $arrConfig['prime'], 'mode' => $arrConfig['mode'], 'groupbytes' => $arrConfig['groupbytes'], 'letters' => $arrConfig['letters'])), LOCK_EX) === false)
+		if (@file_put_contents(dhmessageDataDir() . 'offer-' . $arrResult['session'] . '.json', json_encode(array('privates' => $arrPrivates, 'publics' => $arrResult['publics'], 'prime' => $arrConfig['prime'], 'mode' => $arrConfig['mode'], 'groupbytes' => $arrConfig['groupbytes'], 'letters' => $arrConfig['letters'])), LOCK_EX) === false)
 		{
 			$arrResult['error'] = 'The data folder cannot be written.';
 		}
@@ -317,6 +381,23 @@ function dhmessageRandomBytes($intCount_a)
 	return $strResult;
 }
 
+// what the page shows and starts from: dhmessage.json's settings and the group sizes groups.json has, smallest first
+function dhmessageSettings()
+{
+	$arrConfig = dhmessageConfig();
+	$arrResult = array('mode' => $arrConfig['mode'], 'groupbytes' => $arrConfig['groupbytes'], 'letters' => $arrConfig['letters'], 'sizes' => array());
+	$strKey = '';
+	$strPrime = '';
+
+	foreach ($arrConfig['groups'] as $strKey => $strPrime)
+	{
+		$arrResult['sizes'][] = (int)$strKey;
+	}
+	sort($arrResult['sizes']);
+
+	return $arrResult;
+}
+
 // (p + 1) / 4 as hex: the power that gives a square root mod p when p = 3 mod 4 (every prime in groups.json ends in
 // f). p ends in f, so p + 1 carries; /4 is a shift of two bits
 function dhmessageSqrtPower($strPrime_a)
@@ -367,7 +448,7 @@ function dhmessageStore($strMode_a, $strMessage_a, $strHex_a, $intExchanges_a, $
 // deletes the offers nobody answered
 function dhmessageSweep()
 {
-	$arrFiles = glob(dhmessageDataDir() . 'offer-*.json');
+	$arrFiles = glob(dhmessageDataDir() . '{offer,wire}-*.json', GLOB_BRACE);
 	$strFile = '';
 
 	if (is_array($arrFiles))
@@ -394,4 +475,33 @@ function dhmessageText($strBytes_a)
 
 	return $strResult;
 }
+// the wire capture a delivered session left (dhmessageCapture): what an eavesdropper on the wire would have. It is
+// of no use without the pre-agreed secret the page's private values were drawn from.
+// Answers array('error', 'mode', 'prime', 'groupbytes', 'letters', 'serverpublics', 'pagepublics', 'masks')
+function dhmessageWiretap($strSession_a)
+{
+	$arrResult = array('error' => '');
+	$strPath = dhmessageDataDir() . 'wire-' . $strSession_a . '.json';
+	$arrCapture = null;
+
+	if (!preg_match('/^[0-9a-f]{32}$/', $strSession_a) || !is_file($strPath))
+	{
+		$arrResult['error'] = 'No wire capture is kept for that session.';
+	}
+	else
+	{
+		$arrCapture = json_decode((string)@file_get_contents($strPath), true);
+		if (!is_array($arrCapture))
+		{
+			$arrResult['error'] = 'The wire capture could not be read.';
+		}
+		else
+		{
+			$arrResult = array_merge($arrResult, $arrCapture);
+		}
+	}
+
+	return $arrResult;
+}
+
 ?>
