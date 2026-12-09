@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>A message carried by Diffie-Hellman exchanges</title>
+<title>A message or secret carried by Diffie-Hellman exchanges</title>
 <style>
 body { font-family: monospace; margin: 24px; max-width: 860px; }
 .gs-row { margin: 12px 0; }
@@ -11,19 +11,26 @@ body { font-family: monospace; margin: 24px; max-width: 860px; }
 .gs-button { font-family: monospace; font-size: 14px; padding: 6px 12px; }
 .gs-box { border: 1px solid #888; padding: 10px; min-height: 40px; white-space: pre-wrap; word-break: break-all; }
 .gs-arrived { font-size: 18px; font-weight: bold; }
+.gs-label { font-family: monospace; font-size: 14px; }
 </style>
 </head>
 <body>
-<h3>A message carried by Diffie-Hellman exchanges</h3>
-<div class="gs-row">Type a message. Only public values cross the wire; the server reads the message out of the shared secrets.</div>
+<h3>A message or secret carried by Diffie-Hellman exchanges</h3>
+<div class="gs-row">Type a message or a secret, as text or as hex. In <b>letters</b> mode only public values cross the wire and you choose the leading bytes of each shared secret; in <b>secret</b> mode you choose the whole secret, and it crosses masked under the exchanges' shared values. The server's setting decides the mode.</div>
 <div class="gs-row">
 	<input class="gs-text ge-text" type="text" value="hello" />
 	<button class="gs-button ge-send">Send</button>
 </div>
+<div class="gs-row">
+	<label class="gs-label"><input class="ge-hex" type="checkbox" /> the text is hex</label>
+	<button class="gs-button ge-random">Random 32-byte secret</button>
+</div>
 <div class="gs-row ge-status">Ready.</div>
 <div class="gs-row">What the server read:</div>
 <div class="gs-box gs-arrived ge-arrived"></div>
-<div class="gs-row">What crossed the wire (the server's public values, then ours):</div>
+<div class="gs-row">The bytes sent and the bytes the server read, as hex:</div>
+<div class="gs-box ge-compare"></div>
+<div class="gs-row">What crossed the wire (the server's public values, then ours, then in secret mode our masks):</div>
 <div class="gs-box ge-wire"></div>
 <div class="gs-row"><a href="index.php?inbox=1">Everything the server has received</a></div>
 
@@ -31,7 +38,30 @@ body { font-family: monospace; margin: 24px; max-width: 860px; }
 <script src="js/zoscii.js"></script>
 <script src="js/dhmessage.js"></script>
 <script>
-var g_intPocLetters = 1;		// the server's setting, learnt from its first offer
+var g_objPocSettings = { mode: 'letters', groupbytes: 0, letters: 1 };		// the server's settings, learnt from its first offer
+
+// the bytes to send: the text as UTF-8, or as hex when the box is ticked ('' and an error when the hex is not hex)
+function pocBytes()
+{
+	var objResult = { error: '', bytes: null };
+	var strText = pocElement('ge-text').value;
+	var strHex = strText.replace(/\s+/g, '').toLowerCase();
+
+	if (!pocElement('ge-hex').checked)
+	{
+		objResult.bytes = zbytesFromString(strText);
+	}
+	else if (!/^([0-9a-f]{2})*$/.test(strHex))
+	{
+		objResult.error = 'That is not hex (two digits per byte).';
+	}
+	else
+	{
+		objResult.bytes = zbytesFromHex(strHex);
+	}
+
+	return objResult;
+}
 
 function pocElement(strClass_a)
 {
@@ -56,35 +86,58 @@ function pocWire(objResult_a)
 	{
 		arrLines.push('page   ' + (intI + 1) + ': ' + objResult_a.sent[intI]);
 	}
+	for (intI = 0; intI < objResult_a.masks.length; intI++)
+	{
+		arrLines.push('mask   ' + (intI + 1) + ': ' + objResult_a.masks[intI]);
+	}
 
 	return arrLines.join('\n');
 }
 
+function Random_onClick()
+{
+	pocElement('ge-text').value = zbytesToHex(zrngBytes(32));
+	pocElement('ge-hex').checked = true;
+}
+
 function Send_onClick()
 {
-	var strText = pocElement('ge-text').value;
+	var objBytes = pocBytes();
 
-	pocElement('ge-send').disabled = true;
 	pocElement('ge-arrived').textContent = '';
+	pocElement('ge-compare').textContent = '';
 	pocElement('ge-wire').textContent = '';
-	dhmessageSend(strText, g_intPocLetters, pocStatus, function(objResult_a)
+	if (objBytes.error.length > 0)
 	{
-		pocElement('ge-send').disabled = false;
-		g_intPocLetters = objResult_a.letters;
-		if (objResult_a.error.length > 0)
+		pocStatus('Not sent: ' + objBytes.error);
+	}
+	else
+	{
+		pocElement('ge-send').disabled = true;
+		dhmessageSend(objBytes.bytes, g_objPocSettings, pocStatus, function(objResult_a)
 		{
-			pocStatus('Not sent: ' + objResult_a.error);
-		}
-		else
-		{
-			pocElement('ge-arrived').textContent = objResult_a.message;
-			pocElement('ge-wire').textContent = pocWire(objResult_a);
-			pocStatus('Sent in ' + (objResult_a.ms / 1000).toFixed(1) + ' s: ' + objResult_a.sent.length + ' exchanges in a ' + (objResult_a.groupbytes * 8) + '-bit group, ' + objResult_a.letters + ' byte(s) of message in each, ' + objResult_a.tries + ' tries in all.');
-		}
-	});
+			var strCarried = '';
+
+			pocElement('ge-send').disabled = false;
+			g_objPocSettings = { mode: objResult_a.mode, groupbytes: objResult_a.groupbytes, letters: objResult_a.letters };
+			if (objResult_a.error.length > 0)
+			{
+				pocStatus('Not sent: ' + objResult_a.error);
+			}
+			else
+			{
+				strCarried = (objResult_a.mode === 'secret') ? ('the whole secret chosen here, ' + (objResult_a.groupbytes - 1) + ' bytes in each') : (objResult_a.letters + ' byte(s) of message in each, ' + objResult_a.tries + ' tries in all');
+				pocElement('ge-arrived').textContent = (objResult_a.message.length > 0) ? objResult_a.message : '(not text: see the hex)';
+				pocElement('ge-compare').textContent = 'sent: ' + objResult_a.sentHex + '\nread: ' + objResult_a.received + '\n' + ((objResult_a.sentHex === objResult_a.received) ? 'the same' : 'NOT the same');
+				pocElement('ge-wire').textContent = pocWire(objResult_a);
+				pocStatus('Sent in ' + (objResult_a.ms / 1000).toFixed(1) + ' s, ' + objResult_a.mode + ' mode: ' + objResult_a.sent.length + ' exchanges in a ' + (objResult_a.groupbytes * 8) + '-bit group, ' + strCarried + '.');
+			}
+		});
+	}
 }
 
 pocElement('ge-send').addEventListener('click', Send_onClick);
+pocElement('ge-random').addEventListener('click', Random_onClick);
 </script>
 </body>
 </html>

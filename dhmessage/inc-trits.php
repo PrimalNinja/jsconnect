@@ -1,6 +1,6 @@
 <?php
-// inc-trits.php - the one piece of big-number arithmetic jsconnect (inc-jsconnect.php) needs: g ^ e mod m over hex
-// strings, for the Diffie-Hellman exchanges. Three ways, the first available taken: gmp, bcmath, or the same trit
+// inc-trits.php - the big-number arithmetic jsconnect (inc-jsconnect.php) needs: g ^ e mod m over hex strings, for
+// the Diffie-Hellman exchanges, and a * b mod m (tritsMulModHex) for dhmessage's client-chosen secrets. Three ways, the first available taken: gmp, bcmath, or the same trit
 // arithmetic the page runs (js/trits.js) in plain PHP - numbers as little-endian arrays of trit bytes 0..242 (base 243),
 // products by table lookup, the modular power in Montgomery form. The pure way is slow (seconds per power on a
 // 2048-bit group): a host without gmp or bcmath should know. tritsWay() says which is in use.
@@ -28,6 +28,44 @@ function tritsModPowHex($strBase_a, $strExponent_a, $strModulus_a)
 	else
 	{
 		$strResult = tritsToHex(tritModExp(tritsFromHex($strBase_a), tritsFromHex($strExponent_a), tritsFromHex($strModulus_a)));
+	}
+	$strResult = ltrim($strResult, '0');
+	if (strlen($strResult) == 0)
+	{
+		$strResult = '0';
+	}
+
+	return $strResult;
+}
+
+// a * b mod m, all hex strings in, hex out (lower case, no leading zeros, "0" for zero)
+function tritsMulModHex($strA_a, $strB_a, $strModulus_a)
+{
+	$strResult = '';
+	$strWay = tritsWay();
+	$arrM = array();
+	$objMont = null;
+	$intN = 0;
+	$arrA = array();
+	$arrB = array();
+
+	if ($strWay == 'gmp')
+	{
+		$strResult = gmp_strval(gmp_mod(gmp_mul(gmp_init($strA_a, 16), gmp_init($strB_a, 16)), gmp_init($strModulus_a, 16)), 16);
+	}
+	else if ($strWay == 'bcmath')
+	{
+		$strResult = tritsDecToHex(bcmod(bcmul(tritsHexToDec($strA_a), tritsHexToDec($strB_a), 0), tritsHexToDec($strModulus_a)));
+	}
+	else
+	{
+		// Montgomery: (a R)(b R) R^-1 = a b R, then out of the form
+		$arrM = tritTrim(tritsFromHex($strModulus_a));
+		$intN = count($arrM);
+		$objMont = tritMontSetup($arrM);
+		$arrA = tritMontIn(tritPad(tritMod(tritsFromHex($strA_a), $arrM), $intN), $objMont);
+		$arrB = tritMontIn(tritPad(tritMod(tritsFromHex($strB_a), $arrM), $intN), $objMont);
+		$strResult = tritsToHex(tritTrim(tritMontOut(tritMontMul($arrA, $arrB, $objMont), $objMont)));
 	}
 	$strResult = ltrim($strResult, '0');
 	if (strlen($strResult) == 0)

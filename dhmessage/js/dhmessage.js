@@ -1,14 +1,21 @@
-// dhmessage.js - the sender's side of a message carried by Diffie-Hellman exchanges themselves. A proof of concept.
+// dhmessage.js - the sender's side of a message or secret carried by Diffie-Hellman exchanges. A proof of concept.
 //
-// The receiver offers one public value per piece of the message. For each, this side draws a private value and steps
-// it up one at a time until the shared secret of that exchange starts with the piece's bytes, then answers with the
-// public value of the private value it stopped on. Stepping the private value by one multiplies the shared secret by
-// the receiver's public value, so a try costs one multiplication, not a whole power.
+// The receiver offers one public value per piece, and says which mode it runs:
+//
+// letters - for each piece this side draws a private value and steps it up one at a time until the shared secret of
+// that exchange starts with the piece's bytes, then answers with the public value of the private value it stopped on.
+// Stepping the private value by one multiplies the shared secret by the receiver's public value, so a try costs one
+// multiplication, not a whole power. Only the leading bytes of each secret are chosen here.
+//
+// secret - this side chooses the whole secret. Its bytes, behind a 4-byte length, are cut into pieces of
+// groupbytes - 1. For each piece: a fresh private value a, the public value A = g^a, the shared value K = B^a, and the
+// mask C = m^2 K mod p with m = 01 || piece. A and C are sent; the receiver opens C with its own K.
 //
 // ES5. Needs js/trits.js and js/zoscii.js. (c) 2026 Cyborg Unicorn Pty Ltd.
 
 var DHMESSAGE_PRIVATE_TRITBYTES = 32;	// the private value each exchange starts from: 32 trit bytes (about 253 bits)
 var DHMESSAGE_TICK_MS = 20;				// tries run this long, then the page gets to draw
+var DHMESSAGE_LENGTH_BYTES = 4;			// secret mode: the secret's length, big-endian, in front of its bytes
 
 // the trits of a hex string
 function dhmessageFromHex(strHex_a)
@@ -36,11 +43,11 @@ function dhmessageMatches(arrSecret_a, arrTarget_a, intGroupBytes_a)
 	return blnResult;
 }
 
-// the message's UTF-8 bytes in pieces of intLetters_a, the last filled out with zero bytes
-function dhmessagePieces(strText_a, intLetters_a)
+// letters mode: the message's bytes in pieces of intLetters_a, the last filled out with zero bytes
+function dhmessagePieces(arrBytes_a, intLetters_a)
 {
 	var arrResult = [];
-	var arrBytes = zbytesFromString(strText_a);
+	var arrBytes = arrBytes_a;
 	var arrPiece = null;
 	var intI = 0;
 	var intJ = 0;
@@ -82,12 +89,61 @@ function dhmessagePost(strCommand_a, arrParameters_a, cb_a)
 	objRequest.send(JSON.stringify({ metadata: [], command: strCommand_a, parameters: arrParameters_a }));
 }
 
-// sends a message: fnStatus_a(strText) as it goes; cb_a(objResult) with
-// { error, message (what the receiver read), sent (the public values that crossed the wire), offered, tries, groupbytes, letters, ms }
-function dhmessageSend(strText_a, intLetters_a, fnStatus_a, cb_a)
+// secret mode, one exchange: a fresh private value, its public value, and the piece masked under the shared value.
+// cb_a({ publicHex, maskHex }), after a pause so the page can draw
+function dhmessageSeal(arrTheirs_a, arrPrime_a, arrPiece_a, cb_a)
 {
-	var objResult = { error: '', message: '', sent: [], offered: [], tries: 0, groupbytes: 0, letters: intLetters_a, ms: 0 };
-	var arrPieces = dhmessagePieces(strText_a, intLetters_a);
+	var arrPrivate = tritRandom(DHMESSAGE_PRIVATE_TRITBYTES, zrngBytes);
+	var arrShared = tritModExp(arrTheirs_a, arrPrivate, arrPrime_a);
+	var arrM = tritFromOctets([1].concat(arrPiece_a));
+	var arrMask = tritMulMod(tritMulMod(arrM, arrM, arrPrime_a), arrShared, arrPrime_a);
+	var objSealed = { publicHex: zbytesToHex(tritToOctets(tritModExp([2], arrPrivate, arrPrime_a))), maskHex: zbytesToHex(tritToOctets(arrMask)) };
+
+	window.setTimeout(function()
+	{
+		cb_a(objSealed);
+	}, 0);
+}
+
+// secret mode: the length (4 bytes, big-endian) and the secret's bytes, in pieces of intGroupBytes_a - 1, the last
+// filled out with zero bytes. Each piece is a plain array of byte values
+function dhmessageSecretPieces(arrBytes_a, intGroupBytes_a)
+{
+	var arrResult = [];
+	var intSize = Math.max(intGroupBytes_a - 1, 1);
+	var intLength = arrBytes_a.length;
+	var arrAll = [(intLength >>> 24) & 255, (intLength >>> 16) & 255, (intLength >>> 8) & 255, intLength & 255];
+	var arrPiece = null;
+	var intI = 0;
+	var intJ = 0;
+
+	for (intI = 0; intI < intLength; intI++)
+	{
+		arrAll.push(arrBytes_a[intI]);
+	}
+	for (intI = 0; intI < arrAll.length; intI += intSize)
+	{
+		arrPiece = [];
+		for (intJ = 0; intJ < intSize; intJ++)
+		{
+			arrPiece.push(((intI + intJ) < arrAll.length) ? arrAll[intI + intJ] : 0);
+		}
+		arrResult.push(arrPiece);
+	}
+
+	return arrResult;
+}
+
+// sends a message or a secret (arrBytes_a), in the mode the server runs. objSettings_a { mode, groupbytes, letters }
+// is what is known of the server's settings so far, used to count the pieces before the offer; when the offer says
+// otherwise this starts again with the server's. fnStatus_a(strText) as it goes; cb_a(objResult) with
+// { error, mode, message (the text the receiver read, '' when not UTF-8), received (hex of the bytes the receiver
+// read), sentHex (hex of the bytes given here), sent (this side's public values), masks (secret mode),
+// offered (the receiver's public values), tries, groupbytes, letters, ms }
+function dhmessageSend(arrBytes_a, objSettings_a, fnStatus_a, cb_a)
+{
+	var objResult = { error: '', mode: objSettings_a.mode, message: '', received: '', sentHex: zbytesToHex(arrBytes_a), sent: [], masks: [], offered: [], tries: 0, groupbytes: objSettings_a.groupbytes, letters: objSettings_a.letters, ms: 0 };
+	var arrPieces = (objSettings_a.mode === 'secret') ? dhmessageSecretPieces(arrBytes_a, objSettings_a.groupbytes) : dhmessagePieces(arrBytes_a, objSettings_a.letters);
 	var arrPrime = null;
 	var intStart = Date.now();
 	var intStep = 0;
@@ -99,9 +155,48 @@ function dhmessageSend(strText_a, intLetters_a, fnStatus_a, cb_a)
 		cb_a(objResult);
 	}
 
+	function deliver(objOffer_a)
+	{
+		var arrParameters = [{ name: 'session', value: objOffer_a.session }, { name: 'publics', value: objResult.sent }];
+
+		if (objResult.mode === 'secret')
+		{
+			arrParameters.push({ name: 'masks', value: objResult.masks });
+		}
+		fnStatus_a('Sending ' + objResult.sent.length + ' public values' + ((objResult.mode === 'secret') ? ' and masks' : '') + '...');
+		dhmessagePost('deliver', arrParameters, function(objResponse_a)
+		{
+			if (objResponse_a.result === 0)
+			{
+				objResult.message = String(objResponse_a.content.message);
+				objResult.received = String(objResponse_a.content.secret);
+				finish('');
+			}
+			else
+			{
+				finish(objResponse_a.error);
+			}
+		});
+	}
+
 	function next(objOffer_a)
 	{
-		if (intStep < arrPieces.length)
+		if (intStep >= arrPieces.length)
+		{
+			deliver(objOffer_a);
+		}
+		else if (objResult.mode === 'secret')
+		{
+			fnStatus_a('Exchange ' + (intStep + 1) + ' of ' + arrPieces.length + '...');
+			dhmessageSeal(dhmessageFromHex(objOffer_a.publics[intStep]), arrPrime, arrPieces[intStep], function(objSealed_a)
+			{
+				objResult.sent.push(objSealed_a.publicHex);
+				objResult.masks.push(objSealed_a.maskHex);
+				intStep++;
+				next(objOffer_a);
+			});
+		}
+		else
 		{
 			fnStatus_a('Exchange ' + (intStep + 1) + ' of ' + arrPieces.length + '...');
 			dhmessageSolve(dhmessageFromHex(objOffer_a.publics[intStep]), arrPrime, arrPieces[intStep], objOffer_a.groupbytes, function(objSolved_a)
@@ -112,43 +207,44 @@ function dhmessageSend(strText_a, intLetters_a, fnStatus_a, cb_a)
 				next(objOffer_a);
 			});
 		}
+	}
+
+	function offered(objResponse_a)
+	{
+		var objContent = objResponse_a.content;
+		var strMode = (objResponse_a.result === 0) ? String(objContent.mode || 'letters') : '';
+		var blnOther = false;
+
+		if (objResponse_a.result === 0)
+		{
+			blnOther = (strMode !== objSettings_a.mode) || ((strMode === 'secret') && (objContent.groupbytes !== objSettings_a.groupbytes)) || ((strMode === 'letters') && (objContent.letters !== objSettings_a.letters));
+		}
+		if (objResponse_a.result !== 0)
+		{
+			finish(objResponse_a.error);
+		}
+		else if (blnOther)
+		{
+			// the server's settings are the ones that count: start again with them
+			dhmessageSend(arrBytes_a, { mode: strMode, groupbytes: objContent.groupbytes, letters: objContent.letters }, fnStatus_a, cb_a);
+		}
 		else
 		{
-			fnStatus_a('Sending ' + objResult.sent.length + ' public values...');
-			dhmessagePost('deliver', [{ name: 'session', value: objOffer_a.session }, { name: 'publics', value: objResult.sent }], function(objResponse_a)
-			{
-				if (objResponse_a.result === 0) { objResult.message = String(objResponse_a.content.message); }
-				finish((objResponse_a.result === 0) ? '' : objResponse_a.error);
-			});
+			objResult.offered = objContent.publics;
+			objResult.groupbytes = objContent.groupbytes;
+			arrPrime = dhmessageFromHex(objContent.prime);
+			next(objContent);
 		}
 	}
 
-	if (arrPieces.length === 0)
+	if ((objSettings_a.mode !== 'secret') && (arrPieces.length === 0))
 	{
 		finish('There is nothing to send.');
 	}
 	else
 	{
 		fnStatus_a('Asking for ' + arrPieces.length + ' public values...');
-		dhmessagePost('offer', [{ name: 'count', value: arrPieces.length }], function(objResponse_a)
-		{
-			if (objResponse_a.result !== 0)
-			{
-				finish(objResponse_a.error);
-			}
-			else if (objResponse_a.content.letters !== intLetters_a)
-			{
-				// the server's setting is the one that counts: start again with it
-				dhmessageSend(strText_a, objResponse_a.content.letters, fnStatus_a, cb_a);
-			}
-			else
-			{
-				objResult.offered = objResponse_a.content.publics;
-				objResult.groupbytes = objResponse_a.content.groupbytes;
-				arrPrime = dhmessageFromHex(objResponse_a.content.prime);
-				next(objResponse_a.content);
-			}
-		});
+		dhmessagePost('offer', [{ name: 'count', value: arrPieces.length }], offered);
 	}
 }
 

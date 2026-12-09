@@ -1,4 +1,5 @@
 {
+	"mode": "secret",
 	"groupbytes": 128,
 	"letters": 1
 }
