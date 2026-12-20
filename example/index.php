@@ -9,6 +9,8 @@
 // ---- 1 of 4: the switches. TRUE / FALSE as text.
 define("JSCONNECT", "TRUE");			// the sealed connection on
 define("JSCONNECTREQUIRED", "TRUE");	// TRUE = a POST that is not sealed is refused (the handshake aside)
+define("JSCONNECTDH", "TRUE");			// the page may make the connection by Diffie-Hellman key exchange
+define("JSCONNECTPSK", "FALSE");		// TRUE = the page may use the pre-shared key instead (system/jsconnect/presharedkey.json); with both on the page asks which
 
 // ---- 2 of 4: the result codes of a response
 define("RESULT_GOOD", 0);
@@ -86,7 +88,7 @@ function exampleMain()
 		// page.html loads this as a script before the three jsconnect scripts
 		$arrConfig = jsconnectConfig();
 		header('Content-Type: application/javascript; charset=utf-8');
-		echo 'var g_objCyborgShellConfig = ' . json_encode(array('jsconnect' => array('enabled' => $arrConfig['enabled'], 'exchanges' => $arrConfig['exchanges'], 'groupbytes' => $arrConfig['groupbytes']))) . ';';
+		echo 'var g_objCyborgShellConfig = ' . json_encode(array('jsconnect' => array('enabled' => $arrConfig['enabled'], 'exchanges' => $arrConfig['exchanges'], 'groupbytes' => $arrConfig['groupbytes'], 'dh' => $arrConfig['dh'], 'psk' => $arrConfig['psk']))) . ';';
 	}
 	else if ($_SERVER['REQUEST_METHOD'] !== 'POST')
 	{
@@ -102,7 +104,8 @@ function exampleMain()
 
 		if ($strCommand == 'jsconnect')
 		{
-			// case 1: the handshake. Always plain; it answers with this side's public values and the sealed session ROM
+			// case 1: the handshake. Always plain; it answers with the sealed session ROM (and, for Diffie-Hellman, this
+			// side's public values)
 			echo jsconnectHandshake(isset($arrParameters['content']) ? (string)$arrParameters['content'] : '');
 		}
 		else if ($strCommand == 's')

@@ -47,7 +47,8 @@ been run. Nor has any size but 256 been run on a server without gmp.
 
 1. **The exchange.** The page runs a number of Diffie-Hellman exchanges with the server. How many, and in a group of
    what size, are two settings (see Settings). The shared secrets, interleaved byte by byte, are a micro ROM that both
-   ends now hold.
+   ends now hold. **Or the pre-shared key** replaces the exchange: a key both ends already hold is the micro ROM (see
+   The pre-shared key).
 2. **The session ROM.** The server makes a 128 KB session ROM from the system's random bytes (skewed by any files you
    put in the material folder) and sends it to the page under the micro ROM.
 3. **Every request after that** is the command `s` carrying the real request under the session ROM (rolling hash,
@@ -81,6 +82,7 @@ threats out plainly.
 | `inc-zoscii.php` | server | the same encodings |
 | `inc-jsconnect.php` | server | the exchange, the sessions, opening a request, sealing the reply |
 | `system/jsconnect.json` | server | the settings |
+| `system/jsconnect/presharedkey.json` | server | the pre-shared key, when you use one (`docs/presharedkey.json.example`) |
 | `system/jsconnect/material/` | server | optional files whose bytes skew each session ROM |
 | `system/jsconnect/sessions/` | server | one small file per page load; the old ones are deleted for you |
 | `docs/JSCONNECT.md` | | the specification, as written inside CyborgShell |
@@ -107,10 +109,12 @@ said.
 `inc-jsconnect.php` expects four things of the program that includes it. `example/index.php` has all four in about
 twenty lines.
 
-1. **Two switches**, as text:
+1. **The switches**, as text:
    ```php
    define("JSCONNECT", "TRUE");           // on
    define("JSCONNECTREQUIRED", "TRUE");   // TRUE = refuse any POST that is not sealed
+   define("JSCONNECTDH", "TRUE");         // the page may connect by Diffie-Hellman (absent = TRUE)
+   define("JSCONNECTPSK", "FALSE");       // the page may use the pre-shared key instead (absent = FALSE)
    ```
 2. **Two result codes**: `define("RESULT_GOOD", 0);` and `define("RESULT_BAD", 1);`
 3. **Where its folder is**: `$g_strServerSystemDir`, the folder that holds `jsconnect.json` and `jsconnect/sessions/`,
@@ -183,15 +187,46 @@ The page posts to its own address (`window.location.pathname`). If your web serv
 `jsconnectSeal(...)` there yourself and hand the reply's text to `jsconnectUnseal`.
 
 The page has to make the same number of exchanges in the same group as the server. It reads both from
-`g_objCyborgShellConfig.jsconnect` (`exchanges`, `groupbytes`), which must be set before the three scripts load.
+`g_objCyborgShellConfig.jsconnect` (`exchanges`, `groupbytes`, and `dh` / `psk` - which methods the server offers),
+which must be set before the three scripts load.
 Have the server write it from its own settings so the two ends cannot differ. The example does:
 
 ```html
 <script src="index.php?config=1"></script>
 ```
 
-which answers `var g_objCyborgShellConfig = {"jsconnect":{"enabled":true,"exchanges":64,"groupbytes":32}};` from
-`jsconnectConfig()`. Without it the page uses 4 exchanges of 256 bytes.
+which answers `var g_objCyborgShellConfig = {"jsconnect":{"enabled":true,"exchanges":64,"groupbytes":32,"dh":true,"psk":false}};`
+from `jsconnectConfig()`. Without it the page uses 4 exchanges of 256 bytes, Diffie-Hellman only.
+
+## The pre-shared key
+
+A key handed over in person beats one exchanged over the wire. With `JSCONNECTPSK` on, a key both ends already hold
+replaces the Diffie-Hellman: it is the micro ROM the session ROM comes sealed under. Nothing else differs, and the key
+never crosses the wire.
+
+The key is the hand-typed microZOSCII key of the CyborgUnicorn nuget (`MicroZOSCII.FromBase62` / `ToBase62`): three
+strings of 54 base-62 characters (`0-9A-Za-z`). Each string is one number, written as 80 hex nibbles (the value mod
+16^80); the three in order are the 240-nibble micro ROM. Any 54 base-62 characters make a valid string, so a key can be
+made with the nuget or typed at random. The server's is `system/jsconnect/presharedkey.json`, and the user can browse
+to the same file:
+
+```json
+{ "keys": ["<54 base-62>", "<54 base-62>", "<54 base-62>"] }
+```
+
+When the server offers both methods, `jsconnectStart` first asks the user, explicitly: *Diffie-Hellman key exchange*
+or *Pre-shared key*. On an ordinary page that is a card of its own over the page, with its style embedded in
+`js/jsconnect.js` (no style sheet of yours needed); on a page with a terminal whose output is `#ge-clioutput` (as
+CyborgShell's is) it is lines right under that output, styled by your sheet (the `gs-jsconnectline` classes). Nothing is
+chosen for the user; Connect is dimmed until one is, and the three key boxes and the key file (browsed to or dropped)
+are dimmed until *Pre-shared key* is. The page then asks `{"method": "psk"}` and opens the session ROM the server seals
+under its key. A key other than the server's does not open it, and the choice comes back saying so. The choice and the
+key stay in the page's memory, so a session the server drops is made again without asking. A server offering
+Diffie-Hellman only asks nothing.
+
+To try it with the example: set `JSCONNECTPSK` to `"TRUE"` in `example/index.php`, put three 54-character base-62
+strings in `system/jsconnect/presharedkey.json` as above, and open the page. `jsconnectConnection()` on the server
+says how the request now being served arrived: `dh`, `psk` or `plain`.
 
 ## Settings
 
