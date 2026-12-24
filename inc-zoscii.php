@@ -23,6 +23,8 @@ define("ZSCHEME_ENCODING_NONE", "NONE");
 define("ZSCHEME_INTEGRITY_NONE", "NONE");
 define("ZSCHEME_INTEGRITY_ROLLINGHASH", "ROLLINGHASH");
 define("ZSCHEME_INTEGRITY_ROLLINGHASH_CRC32", "ROLLINGHASH+CRC32");
+define("ZSCHEME_INTEGRITY_ROLLINGHASH2", "ROLLINGHASH2");			// Rolling Hash 2, 32-bit, reverse
+define("ZSCHEME_INTEGRITY_ROLLINGHASH2_64", "ROLLINGHASH2-64");		// Rolling Hash 2, 64-bit, reverse
 
 $g_strZSchemeError = "";		// why the last zschemeEncode / zschemeDecode gave null
 $g_objZRng = null;				// the generator, made on first use (zrngGet)
@@ -71,6 +73,73 @@ function zhashVerify($strInput_a, $strHash_a)
 		$strWanted = zhashBytes($strInput_a);
 		$intDiff = 0;
 		for ($intI = 0; $intI < 4; $intI++)
+		{
+			$intDiff = $intDiff | (ord($strWanted[$intI]) ^ ord($strHash_a[$intI]));
+		}
+		$blnResult = ($intDiff == 0);
+	}
+	return $blnResult;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// ZRollingHash2 - Rolling Hash 2: interleaved rolling strides, one byte of state each, every byte into every stride;
+// 32-bit (steps 1 3 5 7) and 64-bit (steps 1 3 5 7 13 17 19 23). The walk is from the last byte to the first
+// (reverse, the default) or from the first to the last (forward). A different hash from ZRollingHash.
+// ---------------------------------------------------------------------------------------------------------------------
+
+// the hash of a binary string, 4 bytes (32) or 8 (64); null for any other width
+function zhash2Bytes($strInput_a, $intBits_a, $blnForward_a)
+{
+	$strResult = null;
+	$arrSteps = ($intBits_a == 32) ? array(1, 3, 5, 7) : (($intBits_a == 64) ? array(1, 3, 5, 7, 13, 17, 19, 23) : null);
+	$intLength = strlen($strInput_a);
+	if ($arrSteps !== null)
+	{
+		$intStrides = count($arrSteps);
+		$arrState = $arrSteps;							// each stride starts from its own step
+		$arrCount = array_fill(0, $intStrides, 1);		// a stride's first turn is the second byte of the walk
+		for ($intW = 0; $intW < $intLength; $intW++)
+		{
+			$intByte = ord($strInput_a[$blnForward_a ? $intW : ($intLength - 1 - $intW)]);
+			$intX = $arrState[0];
+			$intX = (((($intX << 1) | ($intX >> 7)) & 255) + $intByte) & 255;
+			$intBefore = $intX ^ ($intX >> 3);
+			$arrState[0] = $intBefore;
+			for ($intK = 1; $intK < $intStrides; $intK++)
+			{
+				$intX = $arrState[$intK];
+				$intX = (($intX << 1) | ($intX >> 7)) & 255;
+				if ($arrCount[$intK] == 0)
+				{
+					// the stride's turn: one more roll, and the stride before it is folded in
+					$intX = ((($intX << 1) | ($intX >> 7)) & 255) ^ $intBefore;
+					$arrCount[$intK] = $arrSteps[$intK];
+				}
+				$arrCount[$intK]--;
+				$intX = ($intX + $intByte) & 255;
+				$intBefore = $intX ^ ($intX >> 3);
+				$arrState[$intK] = $intBefore;
+			}
+		}
+		$strResult = '';
+		for ($intK = 0; $intK < $intStrides; $intK++)
+		{
+			$strResult .= chr($arrState[$intK]);
+		}
+	}
+	return $strResult;
+}
+
+// true when the hash (4 or 8 bytes: the width is its length) is the input's
+function zhash2Verify($strInput_a, $strHash_a, $blnForward_a)
+{
+	$blnResult = false;
+	$intBytes = strlen($strHash_a);
+	if (($intBytes == 4) || ($intBytes == 8))
+	{
+		$strWanted = zhash2Bytes($strInput_a, $intBytes * 8, $blnForward_a);
+		$intDiff = 0;
+		for ($intI = 0; $intI < $intBytes; $intI++)
 		{
 			$intDiff = $intDiff | (ord($strWanted[$intI]) ^ ord($strHash_a[$intI]));
 		}
@@ -1369,7 +1438,7 @@ function zschemeValidate($objScheme_a)
 		{
 			$strResult = "step " . ($intS + 1) . ": Tango needs ZOSCII or UNSIGNAL with 2 or 3 ROMs";
 		}
-		else if (!in_array($strIntegrity, array(ZSCHEME_INTEGRITY_NONE, ZSCHEME_INTEGRITY_ROLLINGHASH, ZSCHEME_INTEGRITY_ROLLINGHASH_CRC32)))
+		else if (!in_array($strIntegrity, array(ZSCHEME_INTEGRITY_NONE, ZSCHEME_INTEGRITY_ROLLINGHASH, ZSCHEME_INTEGRITY_ROLLINGHASH_CRC32, ZSCHEME_INTEGRITY_ROLLINGHASH2, ZSCHEME_INTEGRITY_ROLLINGHASH2_64)))
 		{
 			$strResult = "step " . ($intS + 1) . ": unknown integrity " . $strIntegrity;
 		}
@@ -1416,6 +1485,11 @@ function zschemeWrapIntegrity($strPayload_a, $strIntegrity_a)
 		$strCrc = ($strIntegrity_a == ZSCHEME_INTEGRITY_ROLLINGHASH_CRC32) ? zcrc32Bytes($strPayload_a . $strHash) : '';
 		$strResult = $strHash . $strCrc . $strPayload_a . $strHash;
 	}
+	else if (($strIntegrity_a == ZSCHEME_INTEGRITY_ROLLINGHASH2) || ($strIntegrity_a == ZSCHEME_INTEGRITY_ROLLINGHASH2_64))
+	{
+		// Rolling Hash 2 leaves nothing out, so there is no tail: the hash of the payload, then the payload
+		$strResult = zhash2Bytes($strPayload_a, ($strIntegrity_a == ZSCHEME_INTEGRITY_ROLLINGHASH2_64) ? 64 : 32, false) . $strPayload_a;
+	}
 	return $strResult;
 }
 
@@ -1459,6 +1533,31 @@ function zschemeUnwrapIntegrity($strBlock_a, $strIntegrity_a, $intStep_a)
 		else
 		{
 			$g_strZSchemeError = "step " . $intStep_a . ": too short for the integrity header and tail";
+		}
+	}
+	else if (($strIntegrity_a == ZSCHEME_INTEGRITY_ROLLINGHASH2) || ($strIntegrity_a == ZSCHEME_INTEGRITY_ROLLINGHASH2_64))
+	{
+		$intHead = ($strIntegrity_a == ZSCHEME_INTEGRITY_ROLLINGHASH2_64) ? 8 : 4;
+		$strResult = null;
+		if (strlen($strBlock_a) >= $intHead)
+		{
+			$strBody = substr($strBlock_a, $intHead);
+			if ($strBody === false)
+			{
+				$strBody = '';
+			}
+			if (zhash2Verify($strBody, substr($strBlock_a, 0, $intHead), false))
+			{
+				$strResult = $strBody;
+			}
+			else
+			{
+				$g_strZSchemeError = "step " . $intStep_a . ": integrity check failed";
+			}
+		}
+		else
+		{
+			$g_strZSchemeError = "step " . $intStep_a . ": too short for the integrity header";
 		}
 	}
 	return $strResult;

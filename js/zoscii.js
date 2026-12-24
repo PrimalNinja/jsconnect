@@ -20,6 +20,8 @@ var ZSCHEME_ENCODING_NONE = 'NONE';
 var ZSCHEME_INTEGRITY_NONE = 'NONE';
 var ZSCHEME_INTEGRITY_ROLLINGHASH = 'ROLLINGHASH';
 var ZSCHEME_INTEGRITY_ROLLINGHASH_CRC32 = 'ROLLINGHASH+CRC32';
+var ZSCHEME_INTEGRITY_ROLLINGHASH2 = 'ROLLINGHASH2';			// Rolling Hash 2, 32-bit, reverse
+var ZSCHEME_INTEGRITY_ROLLINGHASH2_64 = 'ROLLINGHASH2-64';		// Rolling Hash 2, 64-bit, reverse
 
 var g_strZSchemeError = '';		// why the last zschemeEncode / zschemeDecode gave null
 var g_arrZCrcTable = null;		// the CRC-32 table, made on first use
@@ -269,6 +271,67 @@ function zhashBytes(arrInput_a)
 function zhashVerify(arrInput_a, arrHash_a)
 {
 	return (arrHash_a.length === 4) && (arrInput_a.length > 0) && zbytesEqual(zhashBytes(arrInput_a), arrHash_a);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// ZRollingHash2 - Rolling Hash 2: interleaved rolling strides, one byte of state each, every byte into every stride;
+// 32-bit (steps 1 3 5 7) and 64-bit (steps 1 3 5 7 13 17 19 23). The walk is from the last byte to the first
+// (reverse, the default) or from the first to the last (forward). A different hash from ZRollingHash.
+// ---------------------------------------------------------------------------------------------------------------------
+
+// the hash of bytes, 4 bytes (32) or 8 (64); null for any other width
+function zhash2Bytes(arrInput_a, intBits_a, blnForward_a)
+{
+	var arrResult = null;
+	var arrSteps = (intBits_a === 32) ? [1, 3, 5, 7] : ((intBits_a === 64) ? [1, 3, 5, 7, 13, 17, 19, 23] : null);
+	var arrCount = [];
+	var intLength = arrInput_a.length;
+	var intBefore = 0;
+	var intByte = 0;
+	var intX = 0;
+	var intK = 0;
+	var intW = 0;
+
+	if (arrSteps !== null)
+	{
+		arrResult = zbytesAlloc(arrSteps.length);
+		for (intK = 0; intK < arrSteps.length; intK++)
+		{
+			arrResult[intK] = arrSteps[intK];		// each stride starts from its own step
+			arrCount.push(1);						// a stride's first turn is the second byte of the walk
+		}
+		for (intW = 0; intW < intLength; intW++)
+		{
+			intByte = arrInput_a[blnForward_a ? intW : (intLength - 1 - intW)];
+			intX = arrResult[0];
+			intX = ((((intX << 1) | (intX >> 7)) & 255) + intByte) & 255;
+			intBefore = intX ^ (intX >> 3);
+			arrResult[0] = intBefore;
+			for (intK = 1; intK < arrSteps.length; intK++)
+			{
+				intX = arrResult[intK];
+				intX = ((intX << 1) | (intX >> 7)) & 255;
+				if (arrCount[intK] === 0)
+				{
+					// the stride's turn: one more roll, and the stride before it is folded in
+					intX = (((intX << 1) | (intX >> 7)) & 255) ^ intBefore;
+					arrCount[intK] = arrSteps[intK];
+				}
+				arrCount[intK] -= 1;
+				intX = (intX + intByte) & 255;
+				intBefore = intX ^ (intX >> 3);
+				arrResult[intK] = intBefore;
+			}
+		}
+	}
+
+	return arrResult;
+}
+
+// true when the hash (4 or 8 bytes: the width is its length) is the input's
+function zhash2Verify(arrInput_a, arrHash_a, blnForward_a)
+{
+	return ((arrHash_a.length === 4) || (arrHash_a.length === 8)) && zbytesEqual(zhash2Bytes(arrInput_a, arrHash_a.length * 8, blnForward_a), arrHash_a);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1604,6 +1667,27 @@ function zschemeUnwrapIntegrity(arrBlock_a, strIntegrity_a, intStep_a)
 			g_strZSchemeError = 'step ' + intStep_a + ': too short for the integrity header and tail';
 		}
 	}
+	else if ((strIntegrity_a === ZSCHEME_INTEGRITY_ROLLINGHASH2) || (strIntegrity_a === ZSCHEME_INTEGRITY_ROLLINGHASH2_64))
+	{
+		intHead = (strIntegrity_a === ZSCHEME_INTEGRITY_ROLLINGHASH2_64) ? 8 : 4;
+		arrResult = null;
+		if (arrBlock_a.length >= intHead)
+		{
+			arrBody = zbytesSlice(arrBlock_a, intHead);
+			if (zhash2Verify(arrBody, zbytesSlice(arrBlock_a, 0, intHead), false))
+			{
+				arrResult = arrBody;
+			}
+			else
+			{
+				g_strZSchemeError = 'step ' + intStep_a + ': integrity check failed';
+			}
+		}
+		else
+		{
+			g_strZSchemeError = 'step ' + intStep_a + ': too short for the integrity header';
+		}
+	}
 
 	return arrResult;
 }
@@ -1647,7 +1731,7 @@ function zschemeValidate(objScheme_a)
 		{
 			strResult = 'step ' + (intS + 1) + ': Tango needs ZOSCII or UNSIGNAL with 2 or 3 ROMs';
 		}
-		else if ((strIntegrity !== ZSCHEME_INTEGRITY_NONE) && (strIntegrity !== ZSCHEME_INTEGRITY_ROLLINGHASH) && (strIntegrity !== ZSCHEME_INTEGRITY_ROLLINGHASH_CRC32))
+		else if ((strIntegrity !== ZSCHEME_INTEGRITY_NONE) && (strIntegrity !== ZSCHEME_INTEGRITY_ROLLINGHASH) && (strIntegrity !== ZSCHEME_INTEGRITY_ROLLINGHASH_CRC32) && (strIntegrity !== ZSCHEME_INTEGRITY_ROLLINGHASH2) && (strIntegrity !== ZSCHEME_INTEGRITY_ROLLINGHASH2_64))
 		{
 			strResult = 'step ' + (intS + 1) + ': unknown integrity ' + strIntegrity;
 		}
@@ -1694,6 +1778,11 @@ function zschemeWrapIntegrity(arrPayload_a, strIntegrity_a)
 		arrHash = zhashBytes(zbytesConcat([arrPayload_a, [0, 0, 0, 0]]));
 		arrCrc = (strIntegrity_a === ZSCHEME_INTEGRITY_ROLLINGHASH_CRC32) ? zcrc32Bytes(zbytesConcat([arrPayload_a, arrHash])) : [];
 		arrResult = zbytesConcat([arrHash, arrCrc, arrPayload_a, arrHash]);
+	}
+	else if ((strIntegrity_a === ZSCHEME_INTEGRITY_ROLLINGHASH2) || (strIntegrity_a === ZSCHEME_INTEGRITY_ROLLINGHASH2_64))
+	{
+		// Rolling Hash 2 leaves nothing out, so there is no tail: the hash of the payload, then the payload
+		arrResult = zbytesConcat([zhash2Bytes(arrPayload_a, (strIntegrity_a === ZSCHEME_INTEGRITY_ROLLINGHASH2_64) ? 64 : 32, false), arrPayload_a]);
 	}
 
 	return arrResult;

@@ -427,7 +427,7 @@ function jsconnectMicroRomHolds(arrMicro_a)
 
 function jsconnectMicroScheme()
 {
-	return { STEPS: [{ ENCODING: ZSCHEME_ENCODING_MICROBRICS2, ROMS: ['dh'], INTEGRITY: ZSCHEME_INTEGRITY_ROLLINGHASH }] };
+	return { STEPS: [{ ENCODING: ZSCHEME_ENCODING_MICROBRICS2, ROMS: ['dh'], INTEGRITY: ZSCHEME_INTEGRITY_ROLLINGHASH2 }] };
 }
 
 // a POST of the request JSON (the page's own transport, without sealing), the response text to the callback
@@ -526,8 +526,8 @@ function jsconnectSecretBytes(arrTrits_a)
 
 function jsconnectSessionScheme()
 {
-	// rolling hash + microBRICS2 + BRICS2, both under the session ROM: each takes its own ROM from a position in it drawn per message
-	return { STEPS: [{ ENCODING: ZSCHEME_ENCODING_MICROBRICS2, ROMS: ['session'], INTEGRITY: ZSCHEME_INTEGRITY_ROLLINGHASH }, { ENCODING: ZSCHEME_ENCODING_BRICS2, ROMS: ['session'], INTEGRITY: ZSCHEME_INTEGRITY_NONE }] };
+	// rolling hash 2 + microBRICS2 + BRICS2, both under the session ROM: each takes its own ROM from a position in it drawn per message
+	return { STEPS: [{ ENCODING: ZSCHEME_ENCODING_MICROBRICS2, ROMS: ['session'], INTEGRITY: ZSCHEME_INTEGRITY_ROLLINGHASH2 }, { ENCODING: ZSCHEME_ENCODING_BRICS2, ROMS: ['session'], INTEGRITY: ZSCHEME_INTEGRITY_NONE }] };
 }
 
 // the session ready: the one this page already made, else by a handshake - by the method chosen earlier in this page,

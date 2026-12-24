@@ -8,7 +8,8 @@ clear: not the command, not the parameters, not the login, not the content, not 
 jsconnect is the reference implementation inside CyborgShell. It is three browser scripts and two PHP includes, all
 plain ES5 and PHP 5.4+, no dependencies, no WebCrypto, no TLS required. The codecs are the UNINTELLIGENCE ones (BRICS,
 microBRICS, the BRAINLESS rolling hash) and interoperate byte for byte with the CyborgUnicorn.UNINTELLIGENCE nuget and
-with CyborgShell's own PHP port.
+with CyborgShell's own PHP port. The integrity check of the sealed connection is Rolling Hash 2 (23 Dec 2026), which
+the nuget does not have yet.
 
 (c) 2026 Cyborg Unicorn Pty Ltd - UNINTELLIGENCE SOFTWARE LICENSE v1.2
 
@@ -38,9 +39,9 @@ Everything here now uses **BRICS2** and **microBRICS2** (the specifications: BRI
 the BRICS documents). Each is the ordinary encoding against a ROM taken from the key file at a position drawn per
 message, the position carried in front as a 2-byte position header read in the key file's start:
 
-- the session ROM travels under `rollinghash + microBRICS2` with the exchanged secrets, interleaved, as key file
+- the session ROM travels under `rollinghash2 + microBRICS2` with the exchanged secrets, interleaved, as key file
   (1024 bytes for four exchanges);
-- every request and reply after that is `rollinghash + microBRICS2 + BRICS2`, both under the 128 KB session ROM, each
+- every request and reply after that is `rollinghash2 + microBRICS2 + BRICS2`, both under the 128 KB session ROM, each
   layer taking its own ROM from its own position in it;
 - where this document says BRICS or microBRICS below, read the version 2 encoding.
 
@@ -91,7 +92,7 @@ default, `exchanges` in the configuration, 1..256).
 3. The server makes a **session ROM**: 128 KB of the system's random bytes XOR the bytes of a file from its material
    folder (a file chosen at random, its first 128 KB - an MP3 folder is as good as anything; `README.txt` is not material), made again until every byte value is
    present in its first 64 KB. It stores `{rom, created, seq: []}` under a 32-hex session id.
-4. The server answers `{"publics": [hex(2^b₁ mod p), ...], "session": id, "rom": base64(microBRICS(rollinghash
+4. The server answers `{"publics": [hex(2^b₁ mod p), ...], "session": id, "rom": base64(microBRICS(rollinghash2
    + session ROM) under the micro ROM)}`.
 5. The page computes the same N shared secrets Bᵢ^aᵢ mod p, the same micro ROM, opens the session ROM, and holds
    `{session, rom, seq}` in the page's memory only. Nothing is written to `sessionStorage`, `localStorage` or a
@@ -161,7 +162,7 @@ line breaks a string picks up when copied are ignored). The server holds the sam
 **The handshake:**
 
 1. The page sends `jsconnect` with `{"method": "psk"}`.
-2. The server makes a session ROM as in step 3 above and answers `{"session": id, "rom": base64(microBRICS2(rollinghash
+2. The server makes a session ROM as in step 3 above and answers `{"session": id, "rom": base64(microBRICS2(rollinghash2
    + session ROM) under the key)}` - exactly the Diffie-Hellman answer without the public values. Should the position
    drawn lack a value its headers need, the session ROM is drawn again (the key is fixed, so there is nothing to
    exchange again). The session file records `"method": "psk"`.
@@ -185,14 +186,14 @@ Every ordinary request `{metadata, command, parameters}` becomes
 ```
 {"metadata": [], "command": "s", "parameters": [
     {"name": "session", "value": "<32 hex>"},
-    {"name": "content", "value": base64( BRICS( rollinghash(4) + JSON({seq, metadata, command, parameters}) ) under the session ROM )}
+    {"name": "content", "value": base64( BRICS( rollinghash2(4) + JSON({seq, metadata, command, parameters}) ) under the session ROM )}
 ]}
 ```
 
 and the ordinary response `{result, message, results, metadata}` comes back as
 
 ```
-{"result": 0, "sealed": base64( BRICS( rollinghash(4) + JSON({seq, response: "<the ordinary response JSON as text>"}) ) under the session ROM )}
+{"result": 0, "sealed": base64( BRICS( rollinghash2(4) + JSON({seq, response: "<the ordinary response JSON as text>"}) ) under the session ROM )}
 ```
 
 `seq` is a counter the page starts at 1 and increments per request. The server keeps the last 64 sequence numbers it
@@ -201,10 +202,10 @@ captured request cannot be replayed. The reply carries the request's `seq`, so a
 
 BRICS (16-bit address per byte, blocks of 128..512 elements, each block re-offset into the ROM's sliding window, a
 random prefix and suffix) means the same byte never looks the same twice and the sealed length does not give the
-plaintext length to the byte. The integrity framing (BRAINLESS rolling hash inside the sealed block) means a
-sealed block that opens at all is the one that was sent. The rolling hash is the only check: jsconnect uses no
+plaintext length to the byte. The integrity framing (Rolling Hash 2 inside the sealed block) means a
+sealed block that opens at all is the one that was sent. Rolling Hash 2 is the only check: jsconnect uses no
 CRC32, so a port of it (to the Z80, say) needs BRICS2 and microBRICS2 (each the ordinary BRICS or microBRICS behind a
-2-byte position header), the rolling hash and nothing else - see "Porting to a small machine" below.
+2-byte position header), Rolling Hash 2 and nothing else - see "Porting to a small machine" below.
 
 ### Refusals and recovery
 
@@ -316,12 +317,16 @@ What a client has to have, and where each is written down in this package:
 
 - A 2048-bit modular power, g ^ e mod m in RFC 3526 group 14, once per exchange (`exchanges` of them, 4 as shipped):
   `js/trits.js` / `inc-trits.php`. Any correct arithmetic will do - the server answers gmp, bcmath or trits alike.
-- The rolling hash (4 bytes, the only integrity check; no CRC32): `zhashBytes` / `zhashVerify` in `js/zoscii.js` / `inc-zoscii.php`.
-  - The framing a hashed step puts on before its encoding (`zschemeWrapIntegrity`, 6 Dec 2026): `[hash 4] + payload +
-    [4 closing bytes]`. The rolling hash does not count the last byte of each of its four strides - the last four bytes
-    of what it is given - so the payload is given four to lose: the hash is taken over payload + closing bytes, and every
-    byte of the payload is counted. The closing bytes are a copy of the hash; the decoder checks the hash, checks the
-    closing bytes equal it, and hands back the payload alone.
+- Rolling Hash 2, the 32-bit variant in its reverse form (4 bytes, the only integrity check; no CRC32): `zhash2Bytes` /
+  `zhash2Verify` in `js/zoscii.js` / `inc-zoscii.php`. Four strides of one byte each, steps 1 3 5 7; per byte per
+  stride a roll, an add and a shift-xor, all 8 bits wide, no table. The scheme name is `ROLLINGHASH2`
+  (`ROLLINGHASH2-64` is the 8-byte variant; the sealed connection does not use it).
+  - The framing a hashed step puts on before its encoding (`zschemeWrapIntegrity`): `[hash 4] + payload`, the hash
+    taken over the payload. Rolling Hash 2 counts every byte, so there are no closing bytes. The decoder checks the
+    hash and hands back the payload.
+  - The first rolling hash (`zhashBytes` / `zhashVerify`, scheme name `ROLLINGHASH`, framing `[hash 4] + payload +
+    [4 closing bytes]`) is still in both files for what was made with it; the sealed connection no longer uses it.
+    A page and a server must be of the same version: a hash of one is not a hash of the other.
 - microBRICS and BRICS, decode and encode: `zmbrics*` and `zbrics*`.
 - The version 2 step in front of each (`zmbrics2*`, `zbrics2*`): 2 bytes of position header, then the ordinary encoding
   against the ROM the key file gives at that position.
@@ -339,9 +344,9 @@ What a client has to have, and where each is written down in this package:
     each into the 256 nibbles from there. Header addresses stay in the ROM's first 256 nibbles. With the exchanged
     key file (the N secrets interleaved, 1024 bytes for four) the ROM is 2048 nibbles; with a picture it is up to 65,536.
 - The two schemes, in the order the steps run (`jsconnectMicroScheme` and `jsconnectSessionScheme` in `inc-jsconnect.php` and `js/jsconnect.js`):
-  the session ROM comes down as `rollinghash + microBRICS2` with the exchanged secrets interleaved as the key file
+  the session ROM comes down as `rollinghash2 + microBRICS2` with the exchanged secrets interleaved as the key file
   (N × 256 bytes); every
-  request and reply after it is `rollinghash + microBRICS2 + BRICS2`, both under the session ROM.
+  request and reply after it is `rollinghash2 + microBRICS2 + BRICS2`, both under the session ROM.
 - Memory: the session ROM is 128 KB and must be held (or paged) for as long as the session lasts; the exchanged key
   file is N × 256 bytes (1024 as shipped). A sealed message is about four times its plain size before base64.
 - The envelope: JSON and base64, as in "The handshake" and "The wire after the handshake" above; `seq` counts up from 1.

@@ -51,14 +51,14 @@ been run. Nor has any size but 256 been run on a server without gmp.
    The pre-shared key).
 2. **The session ROM.** The server makes a 128 KB session ROM from the system's random bytes (skewed by any files you
    put in the material folder) and sends it to the page under the micro ROM.
-3. **Every request after that** is the command `s` carrying the real request under the session ROM (rolling hash,
+3. **Every request after that** is the command `s` carrying the real request under the session ROM (Rolling Hash 2,
    then microBRICS2, then BRICS2 - the ZOSCII encodings). The reply comes back the same way.
 
 What an observer on the path sees is the public values of the exchange and lists of addresses into a ROM they do not
 have. The same request never looks the same twice.
 
 Each request carries a sequence number, so a captured request cannot be replayed and a reply cannot be swapped for
-another. Bytes changed on the way fail the rolling hash and the request is dropped.
+another. Bytes changed on the way fail the hash and the request is dropped.
 
 The session lives in the page's memory only. Nothing is written to the browser's storage, so every load of the page
 exchanges again.

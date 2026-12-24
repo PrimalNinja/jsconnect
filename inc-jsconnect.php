@@ -424,7 +424,7 @@ function jsconnectMicroRomHolds($strMicro_a)
 
 function jsconnectMicroScheme()
 {
-	return array('STEPS' => array(array('ENCODING' => ZSCHEME_ENCODING_MICROBRICS2, 'ROMS' => array('dh'), 'INTEGRITY' => ZSCHEME_INTEGRITY_ROLLINGHASH)));
+	return array('STEPS' => array(array('ENCODING' => ZSCHEME_ENCODING_MICROBRICS2, 'ROMS' => array('dh'), 'INTEGRITY' => ZSCHEME_INTEGRITY_ROLLINGHASH2)));
 }
 
 // the pre-shared key this server holds (system/jsconnect/presharedkey.json, {"keys": [three strings]}) as the 120-byte
@@ -703,8 +703,8 @@ function jsconnectSessionRead($strId_a)
 
 function jsconnectSessionScheme()
 {
-	// rolling hash + microBRICS2 + BRICS2, both under the session ROM: each takes its own ROM from a position in it drawn per message
-	return array('STEPS' => array(array('ENCODING' => ZSCHEME_ENCODING_MICROBRICS2, 'ROMS' => array('session'), 'INTEGRITY' => ZSCHEME_INTEGRITY_ROLLINGHASH), array('ENCODING' => ZSCHEME_ENCODING_BRICS2, 'ROMS' => array('session'), 'INTEGRITY' => ZSCHEME_INTEGRITY_NONE)));
+	// rolling hash 2 + microBRICS2 + BRICS2, both under the session ROM: each takes its own ROM from a position in it drawn per message
+	return array('STEPS' => array(array('ENCODING' => ZSCHEME_ENCODING_MICROBRICS2, 'ROMS' => array('session'), 'INTEGRITY' => ZSCHEME_INTEGRITY_ROLLINGHASH2), array('ENCODING' => ZSCHEME_ENCODING_BRICS2, 'ROMS' => array('session'), 'INTEGRITY' => ZSCHEME_INTEGRITY_NONE)));
 }
 
 function jsconnectSessionWrite($strId_a, $arrSession_a)
